@@ -1,7 +1,8 @@
-# Earlybird: alarm prototype
+# Earlybird: prove-it missions
 
-A clickable UX prototype for an alarm you can't dismiss without physically doing something.
-Everything is simulated: no AR, camera, GPS, maps API, or real alarms.
+A clickable UX prototype for an app that won't let you off until you prove you did the thing.
+Four kinds of missions, each with its own proof, and points you spend on rewards.
+Everything is simulated with local mock data: no camera, GPS, maps API, step counter, real alarms or backend.
 
 ## Run
 
@@ -20,24 +21,28 @@ https://claude.ai/artifact/K8Do9JB2sLpH8WqTFN5w2z (details in `CLAUDE.md`).
 
 ## Flows
 
-**Home AR:** Home → Create Alarm → Home AR → *Let's map your home* → fake scan → floor plan →
-alarm setup (7:00, preview tomorrow's surprise) → Simulate alarm → *GOOD MORNING* → START AR →
-Move closer ×3 → Find character → *FOUND!* → Complete alarm → *You're awake!*
+Start on **Today** (4 missions; Wake is already proved). Tap a mission to open it.
 
-**Travel:** Home → Travel → search "Mysore" → Mysore Palace → radius → Activate →
-Simulate arrival → *WAKE UP* → Stop alarm.
+- **Wake up** (+20): ringing alarm → *I'm up* → steps count down to your TV → scan → TV recognised →
+  tap the coupon → *Alarm off.* Setup: New mission → Wake up → *Record my route*.
+- **Arrive** (+30): live map on the way to Work → *▶ Simulate arrival* → *Checked in.*
+  *▶ Skip to 9:30* shows the deadline alarm. Setup: New mission → Arrive (pick the check-in radius).
+- **Move** (+40): step ring → *Start a walk* counts up to 10,000 → *Goal reached.*
+  *▶ Skip to 8:00 PM* shows the evening nudge.
+- **Do** (+50): 6:00 PM deadline → *Prove it* → photo, checklist or focus timer → *Proved.*
 
-Shortcuts: the **Simulate** pill on the home alarm card jumps straight to the ringing alarm.
-**Reset** at the bottom of Home restores first-run state (unmapped home, no travel alarm).
+Each proof adds a 20% streak bonus; the last mission of the day adds +25 for a perfect day.
+The points pill opens **Rewards** (redeem with your balance); the **K** avatar opens **Progress**,
+which has **Reset demo** at the bottom.
 
 ## Structure
 
 ```
-App.tsx                 tiny stack navigator + web phone frame
-src/theme.ts            colors, type scale (lime = Home AR, coral = Travel)
-src/data/mock.ts        characters, rooms, places, random hunt
-src/state/AppState.tsx  local mock state + navigation
-src/components/         AlarmCard, AlarmScreen, ARMock, BottomSheet, Button, Character,
-                        FloorPlan, MapMock, ProgressIndicator, ScanMock, Screen, Motion
-src/screens/            one file per screen
+App.tsx                  tiny stack navigator + web phone frame
+src/theme.ts             colour tokens and type scale
+src/data/mock.ts         missions, points, rewards
+src/state/AppState.tsx   local mock state + navigation
+src/components/          Screen, Button, Icon, UI (cards, rings, alarm clock), Illustrations
+src/screens/             HomeScreens (Today, New mission, Progress, Rewards), WakeScreens,
+                         ArriveScreens, MoveDoScreens
 ```

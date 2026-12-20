@@ -1,123 +1,42 @@
-export type CharacterId = 'robot' | 'alien' | 'frog' | 'ghost' | 'cat' | 'rooster';
+export type MissionKind = 'wake' | 'arrive' | 'move' | 'do';
 
-export type Character = {
-  id: CharacterId;
-  name: string;
-  emoji: string;
-  color: string;
-  line: string;
+export type Mission = {
+  id: MissionKind;
+  title: string;
+  base: number; // points when proved
 };
 
-export const CHARACTERS: Character[] = [
-  { id: 'robot', name: 'Robot', emoji: '🤖', color: '#D4D4D4', line: 'Beep boop. Morning protocol complete.' },
-  { id: 'alien', name: 'Alien', emoji: '👽', color: '#BDBDBD', line: 'Take me to your coffee.' },
-  { id: 'frog', name: 'Frog', emoji: '🐸', color: '#A8A8A8', line: 'Ribbit. You leapt out of bed!' },
-  { id: 'ghost', name: 'Ghost', emoji: '👻', color: '#EDEDED', line: "Boo! Didn't think you'd find me." },
-  { id: 'cat', name: 'Cat', emoji: '🐱', color: '#C9C9C9', line: 'I was here first. Obviously.' },
-  { id: 'rooster', name: 'Rooster', emoji: '🐓', color: '#B0B0B0', line: "Cock-a-doodle-you're-up!" },
+// Today's four missions (one of each kind), in the order shown on Today.
+export const MISSIONS: Mission[] = [
+  { id: 'wake', title: 'Wake up at 7:00', base: 20 },
+  { id: 'arrive', title: 'Reach the office by 9:30', base: 30 },
+  { id: 'move', title: 'Walk 10,000 steps', base: 40 },
+  { id: 'do', title: 'Finish pitch deck', base: 50 },
 ];
 
-export type RoomId = 'bedroom' | 'hall' | 'living' | 'kitchen' | 'bathroom';
-
-export type Room = {
-  id: RoomId;
-  name: string;
-  // Floor-plan coordinates (viewBox 0 0 350 290)
-  rect: { x: number; y: number; w: number; h: number };
-  spots: string[];
+export const KIND_INFO: Record<MissionKind, { name: string; blurb: string; base: number }> = {
+  wake: { name: 'Wake up', blurb: 'Walk to your TV and scan it to stop the alarm', base: 20 },
+  arrive: { name: 'Arrive', blurb: 'Reach a place on time: office, gym, your stop', base: 30 },
+  move: { name: 'Move', blurb: 'Hit a step goal before the day ends', base: 40 },
+  do: { name: 'Do', blurb: 'Any task, proved with a photo, checklist or focus timer', base: 50 },
 };
 
-export const ROOMS: Room[] = [
-  {
-    id: 'bedroom',
-    name: 'Bedroom',
-    rect: { x: 10, y: 20, w: 110, h: 96 },
-    spots: ['under the bed', 'behind the curtains', 'on top of the wardrobe'],
-  },
-  {
-    id: 'hall',
-    name: 'Hall',
-    rect: { x: 130, y: 44, w: 84, h: 48 },
-    spots: ['next to the shoe rack', 'behind the front door'],
-  },
-  {
-    id: 'living',
-    name: 'Living Room',
-    rect: { x: 224, y: 20, w: 116, h: 96 },
-    spots: ['behind the sofa', 'under the coffee table', 'next to the TV'],
-  },
-  {
-    id: 'kitchen',
-    name: 'Kitchen',
-    rect: { x: 124, y: 126, w: 96, h: 78 },
-    spots: ['behind the kettle', 'on top of the fridge', 'inside the fruit bowl'],
-  },
-  {
-    id: 'bathroom',
-    name: 'Bathroom',
-    rect: { x: 136, y: 214, w: 72, h: 62 },
-    spots: ['in the bathtub', 'behind the door', 'next to the mirror'],
-  },
+export const STREAK_DAYS = 12;
+export const START_POINTS = 1240;
+export const STEP_GOAL = 10000;
+export const START_STEPS = 6240;
+export const PERFECT_DAY_BONUS = 25;
+
+// Streak bonus: 20% on top of the base points.
+export const streakBonus = (base: number) => Math.round(base * 0.2);
+
+export type Reward = { id: string; title: string; detail: string; cost: number; icon: 'shield' | 'spot' | 'ticket' | 'heart' };
+
+export const REWARDS: Reward[] = [
+  { id: 'shield', title: 'Streak shield', detail: 'Protects one missed day', cost: 300, icon: 'shield' },
+  { id: 'spot', title: 'Extra wake spot', detail: 'Rotate between TV and a 2nd spot', cost: 500, icon: 'spot' },
+  { id: 'voucher', title: 'Partner voucher', detail: 'Partner and reward to be decided', cost: 1000, icon: 'ticket' },
+  { id: 'donate', title: 'Donate to charity', detail: 'Turn points into a donation', cost: 1500, icon: 'heart' },
 ];
 
-// Doorways between rooms (floor-plan coordinates)
-export const DOORS: [number, number, number, number][] = [
-  [120, 68, 130, 68], // Bedroom — Hall
-  [214, 68, 224, 68], // Hall — Living Room
-  [172, 92, 172, 126], // Hall — Kitchen
-  [172, 204, 172, 214], // Kitchen — Bathroom
-];
-
-export type Hunt = {
-  character: Character;
-  room: Room;
-  spot: string;
-};
-
-const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
-
-// The alarm always starts in the bedroom, so never hide the character there.
-export function rollHunt(previous?: Hunt | null): Hunt {
-  let character = pick(CHARACTERS);
-  if (previous && CHARACTERS.length > 1) {
-    while (character.id === previous.character.id) character = pick(CHARACTERS);
-  }
-  const room = pick(ROOMS.filter((r) => r.id !== 'bedroom'));
-  return { character, room, spot: pick(room.spots) };
-}
-
-export type Place = {
-  id: string;
-  name: string;
-  area: string;
-  lat: number;
-  lng: number;
-};
-
-export const PLACES: Place[] = [
-  { id: 'mysore-palace', name: 'Mysore Palace', area: 'Mysuru, Karnataka', lat: 12.3052, lng: 76.6551 },
-  { id: 'mysuru-jn', name: 'Mysuru Junction', area: 'Railway station · Mysuru', lat: 12.3164, lng: 76.6457 },
-  { id: 'chamundi', name: 'Chamundi Hills', area: 'Mysuru, Karnataka', lat: 12.2724, lng: 76.6702 },
-  { id: 'blr-palace', name: 'Bangalore Palace', area: 'Vasanth Nagar, Bengaluru', lat: 12.9987, lng: 77.592 },
-  { id: 'majestic', name: 'Majestic Bus Stand', area: 'Gandhi Nagar, Bengaluru', lat: 12.9767, lng: 77.5713 },
-];
-
-export const RADII = [
-  { label: '100m', meters: 100 },
-  { label: '300m', meters: 300 },
-  { label: '500m', meters: 500 },
-  { label: '1km', meters: 1000 },
-];
-
-export const formatTime = (hour: number, minute: number) => {
-  const total = (((hour * 60 + minute) % 1440) + 1440) % 1440;
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  const hh = h % 12 === 0 ? 12 : h % 12;
-  return { time: `${hh}:${String(m).padStart(2, '0')}`, period: h < 12 ? 'AM' : 'PM' };
-};
-
-export const formatTimePadded = (h: number, m: number) => {
-  const { time, period } = formatTime(h, m);
-  return `${time.padStart(5, '0')} ${period}`;
-};
+export const fmt = (n: number) => n.toLocaleString('en-US');

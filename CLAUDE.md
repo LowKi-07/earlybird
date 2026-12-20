@@ -27,9 +27,15 @@ Live preview: https://claude.ai/artifact/K8Do9JB2sLpH8WqTFN5w2z
 
 - Navigation is a deliberately tiny stack in `App.tsx` + `src/state/AppState.tsx` (the owner asked
   not to over-engineer). Prefer extending it over migrating to Expo Router unless asked.
-- **The app is strictly black and white.** Use only the gray tokens in `src/theme.ts` (no hues, not
-  even for success/error states). Everyday screens are light with black accents; alarm/AR screens
-  are dark with white accents (`Button variant="inverse"`). Home AR vs Travel are told apart by
-  copy and icons, not color. Wrap any emoji in the `MONO_EMOJI` style so it renders grayscale.
+- **Look:** black and white first, with colour only for data and accents. Use the tokens in
+  `src/theme.ts`. Everyday screens are white with subtle grey cards (`card` fill + `cardLine`
+  border); alarm and camera screens are dark with white actions (`Button variant="inverse"`).
+  Category colours (Wake indigo, Arrive blue, Move orange, Do teal) and success green are for
+  rings, dots, badges and points cards, never whole screens. No emoji; icons are `Icon`
+  (stroke SVG in `src/components/Icon.tsx`).
+- The screens follow the owner's design canvas (a separate claude.ai artifact; keep its link and
+  files out of this public repo). Personal photos (home, desk, map) stay in the canvas; the app
+  draws stand-ins in `src/components/Illustrations.tsx`.
+- Prototype-only controls (e.g. "▶ Simulate arrival") use `SimPill` so they read as demo controls.
 - Animations: pass `useNativeDriver: ND` from `src/theme.ts` (native driver isn't available on web).
 - Use `useScreenWidth()` rather than `useWindowDimensions()` for layout widths (web phone frame).

@@ -1,7 +1,13 @@
 # Earlybird — notes for Claude sessions
 
-Clickable UX prototype (Expo + React Native + TypeScript). Everything is simulated with local mock
-state: no real AR, camera, GPS, maps API, alarms, backend or auth. See README.md for the flows.
+Expo + React Native + TypeScript app. Two modes: **demo** (web preview, mock data) and **live** (phone in
+Expo Go: real GPS, camera, Pedometer, notifications, Gemini TV check; state saved on the phone with
+AsyncStorage). `live = CAN_GO_LIVE && !demo` in `src/state/AppState.tsx`; device code is in `src/device/`.
+No backend or auth yet. See README.md for the flows and the Expo Go test steps.
+
+**Secrets:** the Gemini key is read from `EXPO_PUBLIC_GEMINI_API_KEY` in `.env` (git-ignored). Never commit
+it, and never let it into the web preview: `preview:build` blanks it and fails if a Google key is found.
+Stay within what Expo Go supports (no custom native modules) until the owner has a paid Apple account.
 
 The owner often works from the Claude mobile app (cloud sessions), so they can't run a dev server or
 Expo Go against this machine. **After any visible change, rebuild and republish the phone preview.**

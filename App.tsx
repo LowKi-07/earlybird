@@ -5,7 +5,8 @@ import { AppStateProvider, RouteName, useApp } from './src/state/AppState';
 import { WEB_FRAME } from './src/components/useScreenWidth';
 import { colors, ND } from './src/theme';
 import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, RewardsScreen, TodayScreen } from './src/screens/HomeScreens';
-import { WakeFoundScreen, WakeHuntScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
+import { WakeFoundScreen, WakeHuntScreen, WakeQrScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
+import { onNotificationTap, setupNotifications } from './src/device/notify';
 import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
 import {
   StepsActiveScreen,
@@ -23,6 +24,7 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
   missionSet: MissionSetScreen,
   progress: ProgressScreen,
   rewards: RewardsScreen,
+  wakeQr: WakeQrScreen,
   wakeSetup: WakeSetupScreen,
   wakeRing: WakeRingScreen,
   wakeHunt: WakeHuntScreen,
@@ -44,8 +46,13 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
 const DARK: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan', 'arriveLate', 'stepsNudge', 'taskDue', 'taskProof'];
 
 // Minimal navigator: render the top route and fade/slide it in whenever it changes.
+setupNotifications();
+
 function Navigator() {
-  const { route, depth } = useApp();
+  const { route, depth, ready, go } = useApp();
+
+  // Tapping an alarm notification opens its mission screen.
+  useEffect(() => (ready ? onNotificationTap(go) : undefined), [ready, go]);
   const anim = useRef(new Animated.Value(1)).current;
   const prevDepth = useRef(depth);
   const dir = useRef(1);
@@ -58,6 +65,7 @@ function Navigator() {
   }, [route, depth, anim]);
 
   const Current = SCREENS[route];
+  if (!ready) return <View style={[styles.fill, { backgroundColor: colors.paper }]} />;
   return (
     <View style={[styles.fill, { backgroundColor: DARK.includes(route) ? colors.night : colors.paper }]}>
       <Animated.View

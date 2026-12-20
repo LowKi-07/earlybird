@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useApp } from '../state/AppState';
+import { addMinutes, CAN_GO_LIVE, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { useTodaySteps } from '../device/steps';
+import { hasGeminiKey } from '../device/gemini';
 import { colors, ND, type } from '../theme';
 import { fmt, KIND_INFO, MISSIONS, MissionKind, REWARDS, STEP_GOAL } from '../data/mock';
 import { Header, IconButton, Screen, Spacer } from '../components/Screen';
@@ -13,28 +15,51 @@ export const KIND_ICON: Record<MissionKind, IconName> = { wake: 'alarm', arrive:
 // ───────────────────────── Today ─────────────────────────
 
 export function TodayScreen() {
-  const { go, points, proved, lastEarned, steps, streak } = useApp();
+  const { go, points, proved, lastEarned, steps, setSteps, streak, live, wakeTime, arriveBy, office, tvPhoto, proofs, prove } = useApp();
+  // Real step count since midnight while the app is open (Expo Go: foreground only).
+  const stepStatus = useTodaySteps(live, setSteps);
+  useEffect(() => {
+    if (live && stepStatus === 'ok' && steps >= STEP_GOAL && !proved.move) prove('move');
+  }, [live, stepStatus, steps, proved.move, prove]);
   const done = MISSIONS.filter((m) => proved[m.id]).length;
   const nowId = MISSIONS.find((m) => !proved[m.id])?.id;
   const date = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   const open = (id: MissionKind) => {
     const routes = {
-      wake: 'wakeRing',
-      arrive: proved.arrive ? 'arriveDone' : 'arriveActive',
+      wake: live && !tvPhoto ? 'wakeSetup' : proved.wake && live ? 'wakeFound' : 'wakeRing',
+      arrive: proved.arrive ? 'arriveDone' : live && !office ? 'arriveSetup' : 'arriveActive',
       move: proved.move ? 'stepsDone' : 'stepsActive',
       do: proved.do ? 'taskDone' : 'taskDue',
     } as const;
     go(routes[id]);
   };
 
-  const detail: Record<MissionKind, string> = {
-    wake: proved.wake ? 'Reached your TV · 7:02 AM' : 'Walk to your TV to stop it',
-    arrive: proved.arrive ? 'Checked in · 9:12 AM' : '9.5 km away · ETA 9:11',
-    move: proved.move ? '10,000 steps · 8:41 PM' : `${fmt(steps)} so far · by 9:00 PM`,
-    do: proved.do ? 'Proved with a photo · 6:12 PM' : 'By 6:00 PM · proof: photo',
-  };
-  const progress: Partial<Record<MissionKind, number>> = { arrive: 0.72, move: steps / STEP_GOAL };
+  const at = (id: MissionKind) => (proofs[id] ? fmtTime(proofs[id]!.at) : '');
+  const wakeAt = `${fmtClock(wakeTime)} ${meridiem(wakeTime)}`;
+  const arriveAt = `${fmtClock(arriveBy)} ${meridiem(arriveBy)}`;
+  const title: Record<MissionKind, string> = live
+    ? {
+        wake: `Up at ${wakeAt}`,
+        arrive: `${office?.label ?? 'Office'} by ${arriveAt}`,
+        move: `Walk ${fmt(STEP_GOAL)} steps`,
+        do: MISSIONS.find((m) => m.id === 'do')!.title,
+      }
+    : (Object.fromEntries(MISSIONS.map((m) => [m.id, m.title])) as Record<MissionKind, string>);
+  const detail: Record<MissionKind, string> = live
+    ? {
+        wake: proved.wake ? `Reached your TV · ${at('wake')}` : tvPhoto ? 'Walk to your TV to stop it' : 'Tap to take a photo of your TV',
+        arrive: proved.arrive ? `Checked in · ${at('arrive')}` : office ? 'Open the app when you get there' : 'Tap to save your office',
+        move: proved.move ? `${fmt(STEP_GOAL)} steps · ${at('move')}` : `${fmt(steps)} so far · by 9:00 PM`,
+        do: proved.do ? `Proved · ${at('do')}` : 'By 6:00 PM · proof: photo',
+      }
+    : {
+        wake: proved.wake ? 'Reached your TV · 7:02 AM' : 'Walk to your TV to stop it',
+        arrive: proved.arrive ? 'Checked in · 9:12 AM' : '9.5 km away · ETA 9:11',
+        move: proved.move ? '10,000 steps · 8:41 PM' : `${fmt(steps)} so far · by 9:00 PM`,
+        do: proved.do ? 'Proved with a photo · 6:12 PM' : 'By 6:00 PM · proof: photo',
+      };
+  const progress: Partial<Record<MissionKind, number>> = live ? { move: steps / STEP_GOAL } : { arrive: 0.72, move: steps / STEP_GOAL };
 
   return (
     <Screen gap={18}>
@@ -62,7 +87,7 @@ export function TodayScreen() {
           const isDone = proved[m.id];
           const isNow = m.id === nowId;
           const p = progress[m.id];
-          const right = isDone ? `+${lastEarned[m.id]?.total ?? m.base}` : m.id === 'move' ? `${Math.floor((steps / STEP_GOAL) * 100)}%` : `+${m.base}`;
+          const right = isDone ? `+${lastEarned[m.id]?.total ?? m.base}` : m.id === 'move' ? `${Math.min(100, Math.floor((steps / STEP_GOAL) * 100))}%` : `+${m.base}`;
           const fg = isNow ? colors.white : colors.ink;
           return (
             <Pressable
@@ -76,7 +101,7 @@ export function TodayScreen() {
                   <Icon name={KIND_ICON[m.id]} color={isNow ? colors.white : isDone ? colors.ink2 : colors.ink} />
                 </View>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[s.missionTitle, { color: isDone ? colors.ink2 : fg }, isDone && { textDecorationLine: 'line-through' }]}>{m.title}</Text>
+                  <Text style={[s.missionTitle, { color: isDone ? colors.ink2 : fg }, isDone && { textDecorationLine: 'line-through' }]}>{title[m.id]}</Text>
                   <Text style={[type.small, { color: isNow ? colors.nightText3 : colors.ink2 }]}>{detail[m.id]}</Text>
                 </View>
                 {isNow ? (
@@ -264,8 +289,31 @@ function Escalation({ kind, label, time, strong }: { kind: 'ring' | 'grey' | 'bl
 // ───────────────────────── Mission set ─────────────────────────
 
 export function MissionSetScreen() {
-  const { goHome, draftKind } = useApp();
-  const isMove = draftKind === 'move';
+  const { goHome, draftKind, wakeTime, arriveBy, office, checkInRadius } = useApp();
+  const t = (c: { h: number; m: number }) => `${fmtClock(c)} ${meridiem(c)}`;
+  const SUMMARY: Record<MissionKind, { title: string; sub: string; steps: [string, string][] }> = {
+    wake: {
+      title: `Up at ${t(wakeTime)}`,
+      sub: 'Every day · scan your TV to stop it',
+      steps: [[t(wakeTime), 'rings'], [t(addMinutes(wakeTime, 2)), 'again'], [t(addMinutes(wakeTime, 5)), 'keeps going']],
+    },
+    arrive: {
+      title: `${office?.label ?? 'Office'} by ${t(arriveBy)}`,
+      sub: `Weekdays · check-in zone ${checkInRadius} m`,
+      steps: [[t(arriveBy), 'deadline'], [t(addMinutes(arriveBy, 15)), 'half points'], ['After', 'missed']],
+    },
+    move: {
+      title: 'Walk 10,000 steps',
+      sub: 'Every day · by 9:00 PM',
+      steps: [['6:00 PM', 'reminder'], ['7:30 PM', 'nudge'], ['8:00 PM', 'rings']],
+    },
+    do: {
+      title: 'Finish pitch deck',
+      sub: 'Today · by 6:00 PM',
+      steps: [['4:00 PM', 'reminder'], ['5:30 PM', 'nudge'], ['6:00 PM', 'rings']],
+    },
+  };
+  const sum = SUMMARY[draftKind];
   const ring = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -309,18 +357,15 @@ export function MissionSetScreen() {
             <Icon name={KIND_ICON[draftKind]} size={22} color={colors.white} />
           </View>
           <View style={{ gap: 2 }}>
-            <Text style={[type.heading, { color: colors.ink }]}>{isMove ? 'Walk 10,000 steps' : 'Finish pitch deck'}</Text>
-            <Text style={[type.small, { color: colors.ink2 }]}>{isMove ? 'Every day · by 9:00 PM' : 'Today · by 6:00 PM'}</Text>
+            <Text style={[type.heading, { color: colors.ink }]}>{sum.title}</Text>
+            <Text style={[type.small, { color: colors.ink2 }]}>{sum.sub}</Text>
           </View>
         </View>
         <View style={{ height: 1, backgroundColor: colors.divider }} />
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          {(isMove
-            ? [['6:00 PM', 'reminder'], ['7:30 PM', 'nudge'], ['8:00 PM', 'rings']]
-            : [['4:00 PM', 'reminder'], ['5:30 PM', 'nudge'], ['6:00 PM', 'rings']]
-          ).map(([t, l]) => (
+          {sum.steps.map(([time, l]) => (
             <View key={l} style={{ flex: 1, gap: 2 }}>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.ink }}>{t}</Text>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.ink }}>{time}</Text>
               <Text style={{ fontSize: 12, color: colors.ink2 }}>{l}</Text>
             </View>
           ))}
@@ -348,7 +393,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype } = useApp();
+  const { back, go, points, streak, resetPrototype, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -408,8 +453,30 @@ export function ProgressScreen() {
         </Pressable>
       </View>
 
+      {CAN_GO_LIVE ? (
+        <Card style={{ paddingVertical: 6 }}>
+          <Pressable onPress={() => setDemo(!demo)} accessibilityRole="switch" accessibilityState={{ checked: demo }}>
+            <Row label="Demo mode" value={demo ? 'On · fake data' : 'Off · real sensors'} />
+          </Pressable>
+          {live ? (
+            <>
+              <Pressable onPress={() => go('wakeSetup')} accessibilityRole="button">
+                <Row label="Wake-up" value={tvPhoto ? `${fmtClock(wakeTime)} ${meridiem(wakeTime)} · TV saved` : 'Set up →'} />
+              </Pressable>
+              <Pressable onPress={() => go('arriveSetup')} accessibilityRole="button">
+                <Row label="Office" value={office ? office.label : 'Set up →'} />
+              </Pressable>
+              <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
+                <Row label="Backup QR code" value="Show →" />
+              </Pressable>
+              <Row label="TV check (Gemini)" value={hasGeminiKey() ? 'Key found' : 'No key · QR only'} last />
+            </>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Spacer />
-      <Button label="Reset demo" variant="ghost" onPress={resetPrototype} />
+      <Button label={live ? 'Reset today' : 'Reset demo'} variant="ghost" onPress={resetPrototype} />
     </Screen>
   );
 }

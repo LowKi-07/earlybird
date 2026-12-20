@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useApp } from '../state/AppState';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { fmtTime, useApp } from '../state/AppState';
 import { colors, type } from '../theme';
 import { fmt, STEP_GOAL } from '../data/mock';
 import { Header, Screen, Spacer } from '../components/Screen';
@@ -9,6 +9,26 @@ import { Icon } from '../components/Icon';
 import { LaptopSlide } from '../components/Illustrations';
 import { AlarmClock, Card, EarnedCard, Eyebrow, MissionTag, Pop, Ring, StatTile, Stats } from '../components/UI';
 import { SimPill } from './ArriveScreens';
+import { LiveCamera, LiveCameraHandle } from '../components/LiveCamera';
+import { dataUri, shrink } from '../device/photo';
+import { useTodaySteps } from '../device/steps';
+import { askNotifications, scheduleMoveNudge } from '../device/notify';
+
+// Live mode: today's real steps; proves the mission as soon as the goal is reached.
+function useLiveMove(onDone: () => void) {
+  const { live, setSteps, steps, proved } = useApp();
+  const status = useTodaySteps(live, setSteps);
+  useEffect(() => {
+    if (live && status === 'ok' && steps >= STEP_GOAL && !proved.move) onDone();
+  }, [live, status, steps, proved.move, onDone]);
+  return status;
+}
+
+const STEP_HELP: Record<string, string> = {
+  denied: 'Motion & Fitness access is off. Turn it on in Settings → Privacy → Motion & Fitness.',
+  unavailable: 'This phone can’t count steps here.',
+  loading: 'Reading your steps…',
+};
 
 // Count steps up to the goal while "walking", then prove the mission.
 function useWalk(onDone: () => void) {
@@ -32,12 +52,14 @@ const HOURS = [0.1, 0.55, 0.8, 0.3, 0.15, 0.4, 0.65, 0.2, 0.12, 0.35, 0.04, 0.04
 // ───────────────────────── Move · progress ─────────────────────────
 
 export function StepsActiveScreen() {
-  const { back, go, replace, prove } = useApp();
-  const finish = React.useCallback(() => {
+  const { back, go, replace, prove, live } = useApp();
+  const finish = useCallback(() => {
     prove('move');
     replace('stepsDone');
   }, [prove, replace]);
   const { walking, start, steps } = useWalk(finish);
+  const status = useLiveMove(finish);
+  const [reminder, setReminder] = useState(false);
   const left = STEP_GOAL - steps;
   const walkMin = Math.round(left / 100);
 
@@ -51,11 +73,12 @@ export function StepsActiveScreen() {
           <Text style={{ fontSize: 14, color: colors.ink2 }}>of 10,000 steps</Text>
         </Ring>
         <Text style={{ fontSize: 16, fontWeight: '700', color: colors.ink }}>
-          {walking ? 'Walking… keep it up' : `${fmt(left)} to go · about a ${walkMin} min walk`}
+          {live && status !== 'ok' ? STEP_HELP[status] : walking ? 'Walking… keep it up' : `${fmt(left)} to go · about a ${walkMin} min walk`}
         </Text>
         <Text style={[type.small, { color: colors.ink2, textAlign: 'center' }]}>Deadline 9:00 PM · rings at 8:00 PM if you're short</Text>
       </Card>
 
+      {live ? null : (
       <Card style={{ gap: 12 }}>
         <Eyebrow color={colors.moveText}>Today by hour</Eyebrow>
         <View style={st.bars}>
@@ -71,12 +94,32 @@ export function StepsActiveScreen() {
           ))}
         </View>
       </Card>
+      )}
 
       <Spacer />
-      <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-        <SimPill label="Skip to 8:00 PM" onPress={() => go('stepsNudge')} disabled={walking} dark={false} />
-      </View>
-      <Button label={walking ? 'Walking…' : 'Start a walk · +40 pts'} icon="walk" onPress={start} disabled={walking} />
+      {live ? (
+        <>
+          <Text style={[type.small, { color: colors.ink2, textAlign: 'center' }]}>Steps update live while Earlybird is open. +40 pts at 10,000.</Text>
+          <Button
+            label={reminder ? 'Reminder set for 8:00 PM' : 'Remind me at 8:00 PM'}
+            icon="alarm"
+            disabled={reminder}
+            onPress={async () => {
+              if (await askNotifications()) {
+                await scheduleMoveNudge();
+                setReminder(true);
+              }
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+            <SimPill label="Skip to 8:00 PM" onPress={() => go('stepsNudge')} disabled={walking} dark={false} />
+          </View>
+          <Button label={walking ? 'Walking…' : 'Start a walk · +40 pts'} icon="walk" onPress={start} disabled={walking} />
+        </>
+      )}
     </Screen>
   );
 }
@@ -84,12 +127,13 @@ export function StepsActiveScreen() {
 // ───────────────────────── Move · evening nudge ─────────────────────────
 
 export function StepsNudgeScreen() {
-  const { replace, prove } = useApp();
-  const finish = React.useCallback(() => {
+  const { replace, prove, live } = useApp();
+  const finish = useCallback(() => {
     prove('move');
     replace('stepsDone');
   }, [prove, replace]);
   const { walking, start, steps } = useWalk(finish);
+  useLiveMove(finish);
   const left = STEP_GOAL - steps;
 
   return (
@@ -107,7 +151,13 @@ export function StepsNudgeScreen() {
           A {Math.round(left / 100)}-minute walk finishes it. This keeps ringing until you hit 10,000. It goes quiet while you're walking.
         </Text>
       </View>
-      <Button label={walking ? 'Walking…' : 'Start walking'} icon="walk" variant="inverse" onPress={start} disabled={walking} />
+      <Button
+        label={live ? 'See my steps' : walking ? 'Walking…' : 'Start walking'}
+        icon="walk"
+        variant="inverse"
+        onPress={live ? () => replace('stepsActive') : start}
+        disabled={walking}
+      />
       <Text style={{ textAlign: 'center', fontSize: 14, color: colors.nightText4 }}>Snooze isn't available on missions</Text>
     </Screen>
   );
@@ -116,7 +166,8 @@ export function StepsNudgeScreen() {
 // ───────────────────────── Move · goal reached ─────────────────────────
 
 export function StepsDoneScreen() {
-  const { goHome, lastEarned } = useApp();
+  const { goHome, lastEarned, live, proofs, steps } = useApp();
+  const at = live && proofs.move ? fmtTime(proofs.move.at) : '8:41 PM';
   const earned = lastEarned.move ?? { base: 40, streak: 8, perfect: 0, total: 48 };
   return (
     <Screen gap={18}>
@@ -128,11 +179,11 @@ export function StepsDoneScreen() {
           </Ring>
         </Pop>
         <Text style={[type.display, { color: colors.ink, textAlign: 'center' }]}>Goal reached.</Text>
-        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>8:41 PM · 19 minutes before the deadline</Text>
+        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>{live ? `Reached at ${at}` : '8:41 PM · 19 minutes before the deadline'}</Text>
       </View>
       <EarnedCard earned={earned} what="moving" bg={colors.success} fg={colors.ink} />
       <Stats>
-        <StatTile value="7.4 km" label="walked today" />
+        {live ? <StatTile value={fmt(steps)} label="steps today" /> : <StatTile value="7.4 km" label="walked today" />}
         <StatTile value="5 days" label="step streak" />
       </Stats>
       <Button label="Back to Today" onPress={goHome} />
@@ -165,7 +216,9 @@ const TABS = ['Photo', 'Checklist', 'Focus timer'] as const;
 const CHECKS = ['Title and agenda', 'Market and numbers', 'Ask and next steps', 'Sent to the team'];
 
 export function TaskProofScreen() {
-  const { replace, prove } = useApp();
+  const { replace, prove, live } = useApp();
+  const cam = useRef<LiveCameraHandle>(null);
+  const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<(typeof TABS)[number]>('Photo');
   const [ticks, setTicks] = useState<boolean[]>([true, true, false, false]);
   const [secs, setSecs] = useState(25 * 60);
@@ -174,20 +227,32 @@ export function TaskProofScreen() {
 
   useEffect(() => {
     if (tab !== 'Photo') return;
+    if (live) return setDetected(true);
     setDetected(false);
     const t = setTimeout(() => setDetected(true), 1100);
     return () => clearTimeout(t);
   }, [tab]);
   useEffect(() => {
     if (!timing || secs <= 0) return;
-    // Demo speed: a 25-minute focus session passes in about 5 seconds.
-    const t = setTimeout(() => setSecs((s) => Math.max(0, s - 30)), 100);
+    // Demo speed: a 25-minute focus session passes in about 5 seconds. Live mode runs in real time.
+    const t = setTimeout(() => setSecs((s) => Math.max(0, s - (live ? 1 : 30))), live ? 1000 : 100);
     return () => clearTimeout(t);
-  }, [timing, secs]);
+  }, [timing, secs, live]);
 
-  const done = () => {
-    prove('do');
+  const done = (photo?: string, note?: string) => {
+    prove('do', { proof: { photo, note } });
     replace('taskDone');
+  };
+
+  const shoot = async () => {
+    if (!live) return done(undefined, 'photo');
+    setBusy(true);
+    try {
+      const uri = await cam.current?.takePhoto();
+      if (uri) done(await shrink(uri, 600), 'photo');
+    } finally {
+      setBusy(false);
+    }
   };
   const allTicked = ticks.every(Boolean);
 
@@ -206,20 +271,20 @@ export function TaskProofScreen() {
       {tab === 'Photo' ? (
         <>
           <View style={st.viewfinder}>
-            <LaptopSlide style={StyleSheet.absoluteFill} />
+            {live ? <LiveCamera ref={cam} style={StyleSheet.absoluteFill} /> : <LaptopSlide style={StyleSheet.absoluteFill} />}
             {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
               <View key={c} style={[st.corner, CORNER[c]]} />
             ))}
             <View style={st.detected}>
               <Icon name={detected ? 'check' : 'scan'} size={14} strokeWidth={3} color={detected ? colors.success : colors.white} />
-              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.white }}>{detected ? 'Slide detected' : 'Looking for the slide…'}</Text>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.white }}>{live ? 'Frame the finished work' : detected ? 'Slide detected' : 'Looking for the slide…'}</Text>
             </View>
           </View>
           <Text style={{ fontSize: 14, lineHeight: 20, color: colors.nightText2, textAlign: 'center' }}>
             Frame the finished work. Photos are checked on your phone and never posted.
           </Text>
           <View style={{ alignItems: 'center' }}>
-            <Pressable onPress={done} disabled={!detected} accessibilityRole="button" accessibilityLabel="Take proof photo" style={({ pressed }) => [st.shutter, { opacity: detected ? 1 : 0.4 }, pressed && { transform: [{ scale: 0.94 }] }]}>
+            <Pressable onPress={shoot} disabled={!detected || busy} accessibilityRole="button" accessibilityLabel="Take proof photo" style={({ pressed }) => [st.shutter, { opacity: detected && !busy ? 1 : 0.4 }, pressed && { transform: [{ scale: 0.94 }] }]}>
               <View style={st.shutterInner} />
             </Pressable>
           </View>
@@ -237,7 +302,7 @@ export function TaskProofScreen() {
             ))}
           </View>
           <Spacer />
-          <Button label={allTicked ? 'Submit checklist' : `${ticks.filter(Boolean).length} of ${CHECKS.length} done`} variant="inverse" disabled={!allTicked} onPress={done} />
+          <Button label={allTicked ? 'Submit checklist' : `${ticks.filter(Boolean).length} of ${CHECKS.length} done`} variant="inverse" disabled={!allTicked} onPress={() => done(undefined, 'checklist')} />
         </>
       ) : (
         <>
@@ -255,7 +320,7 @@ export function TaskProofScreen() {
             label={secs === 0 ? 'Submit focus session' : timing ? 'Focusing…' : 'Start 25-min focus'}
             variant="inverse"
             disabled={timing && secs > 0}
-            onPress={() => (secs === 0 ? done() : setTiming(true))}
+            onPress={() => (secs === 0 ? done(undefined, 'focus timer') : setTiming(true))}
           />
         </>
       )}
@@ -273,14 +338,21 @@ const CORNER = {
 // ───────────────────────── Do · proved ─────────────────────────
 
 export function TaskDoneScreen() {
-  const { goHome, go, lastEarned, points, proved } = useApp();
+  const { goHome, go, lastEarned, points, proved, live, proofs } = useApp();
+  const proof = proofs.do;
+  const photo = live ? proof?.photo : undefined;
+  const at = live && proof ? fmtTime(proof.at) : '6:12 PM';
   const earned = lastEarned.do ?? { base: 50, streak: 10, perfect: 0, total: 60 };
   const all = Object.values(proved).every(Boolean);
   return (
     <Screen gap={16}>
       <View style={{ flex: 1, minHeight: 300, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
         <View style={st.polaroid}>
-          <LaptopSlide style={{ width: '100%', height: '100%', borderRadius: 14 }} />
+          {photo ? (
+            <Image source={{ uri: dataUri(photo) }} style={{ width: '100%', height: '100%', borderRadius: 14 }} />
+          ) : (
+            <LaptopSlide style={{ width: '100%', height: '100%', borderRadius: 14 }} />
+          )}
           <View style={st.polaroidBadge}>
             <Pop delay={250}>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
@@ -290,7 +362,7 @@ export function TaskDoneScreen() {
           </View>
         </View>
         <Text style={[type.display, { color: colors.ink, textAlign: 'center' }]}>Proved.</Text>
-        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>Finish pitch deck · 6:12 PM</Text>
+        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>Finish pitch deck · {at}</Text>
       </View>
 
       <View style={st.earnedDark}>

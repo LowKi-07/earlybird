@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, LayoutChangeEvent, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { useApp } from '../state/AppState';
+import { addMinutes, Clock, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
 import { colors, type } from '../theme';
 import { fmt } from '../data/mock';
 import { IconButton, Screen, Spacer } from '../components/Screen';
@@ -10,10 +10,14 @@ import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { MAP, MAP_FULL, Region, StreetMap } from '../components/Illustrations';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
+import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, watchFixes } from '../device/geo';
+import { askNotifications, scheduleArriveDeadline } from '../device/notify';
 
 const RADII = [50, 100, 200, 500];
 const zonePx = (m: number) => ({ 50: 20, 100: 30, 200: 44, 500: 70 })[m] ?? 30;
 const ROUTE_KM = 9.5;
+const GOOD_ACCURACY_M = 50; // ignore fixes vaguer than this for check-in
+const LATE_GRACE_MIN = 15; // half points up to this many minutes late
 // Setup shows the top of the map, around the office, above the sheet.
 const SETUP_REGION: Region = { x: 0, y: 150, w: 390, h: 400 };
 
@@ -29,18 +33,70 @@ function useMapFrame(region: Region = MAP_FULL) {
   return { size, onLayout, at, k };
 }
 
+const deadlineToday = (c: Clock) => {
+  const d = new Date();
+  d.setHours(c.h, c.m, 0, 0);
+  return d;
+};
+
 // ───────────────────────── Setup ─────────────────────────
 
 export function ArriveSetupScreen() {
-  const { back, replace, checkInRadius, setCheckInRadius } = useApp();
+  const { back, replace, checkInRadius, update, live, office, arriveBy, setDraftKind } = useApp();
   const insets = useSafeAreaInsets();
   const { size, onLayout, at, k } = useMapFrame(SETUP_REGION);
   const zone = at(MAP.work.x, MAP.work.y);
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const useHere = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      if (!(await askLocation())) return setMsg('Allow location for Earlybird in Settings.');
+      const place = await currentPlace('Office');
+      update({ office: place });
+      setMsg(`Saved where you are now (${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}).`);
+    } catch {
+      setMsg("Couldn't get your location. Try again outside or near a window.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const find = async () => {
+    if (!address.trim()) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      if (!(await askLocation())) return setMsg('Allow location for Earlybird in Settings.');
+      const place = await findAddress(address.trim());
+      if (!place) return setMsg('No match. Try adding the city.');
+      update({ office: place });
+      setMsg(`Found it (${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}).`);
+    } catch {
+      setMsg("Couldn't look that up. Check your internet.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setMission = async () => {
+    if (live) {
+      if (!office) return setMsg('Save your office first.');
+      setBusy(true);
+      if (await askNotifications()) await scheduleArriveDeadline(arriveBy.h, arriveBy.m, office.label);
+      setBusy(false);
+    }
+    setDraftKind('arrive');
+    replace(live ? 'missionSet' : 'arriveActive');
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
       <StatusBar style="dark" />
-      <View style={{ height: '44%' }} onLayout={onLayout}>
+      <View style={{ height: live ? '30%' : '44%' }} onLayout={onLayout}>
         <StreetMap width={size.w} height={size.h} zoneRadius={zonePx(checkInRadius)} progress={0} region={SETUP_REGION} style={StyleSheet.absoluteFill} />
         <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
           <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
@@ -55,13 +111,51 @@ export function ArriveSetupScreen() {
           <View style={{ gap: 4 }}>
             <Text style={[type.eyebrow, { color: colors.ink2 }]}>Arrive mission</Text>
             <Text style={[type.title, { color: colors.ink }]}>Reach the office</Text>
-            <Text style={{ fontSize: 14, color: colors.ink2 }}>Saved place · Work</Text>
+            <Text style={{ fontSize: 14, color: colors.ink2 }}>
+              {live ? (office ? `Saved place · ${office.label}` : 'No office saved yet') : 'Saved place · Work'}
+            </Text>
           </View>
 
+          {live ? (
+            <View style={st.rows}>
+              <View style={{ paddingVertical: 12, gap: 10 }}>
+                <Button label={busy ? 'One moment…' : 'Use my current location'} icon="pin" onPress={useHere} disabled={busy} style={{ height: 48 }} />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput
+                    value={address}
+                    onChangeText={setAddress}
+                    placeholder="Or type the office address"
+                    placeholderTextColor={colors.ink3}
+                    returnKeyType="search"
+                    onSubmitEditing={find}
+                    style={st.input}
+                  />
+                  <Pressable onPress={find} disabled={busy} accessibilityRole="button" style={({ pressed }) => [st.findBtn, pressed && { opacity: 0.7 }]}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: colors.white }}>Find</Text>
+                  </Pressable>
+                </View>
+                {msg ? <Text style={{ fontSize: 13, color: colors.ink2 }}>{msg}</Text> : null}
+              </View>
+            </View>
+          ) : null}
+
           <View style={st.rows}>
-            <Row label="Arrive by" value="9:30 AM" strong />
-            <Row label="Repeat" value="Mon – Fri" />
-            <Row label="Leave-by nudge" value="From live traffic" last />
+            {live ? (
+              <View style={[st.row, { borderBottomWidth: 1, borderBottomColor: '#E0E0E0' }]}>
+                <Text style={[type.label, { color: colors.ink }]}>Arrive by</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <MiniStep label="−" a11y="Earlier" onPress={() => update({ arriveBy: addMinutes(arriveBy, -5) })} />
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: colors.ink, minWidth: 70, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
+                    {fmtClock(arriveBy)} {meridiem(arriveBy)}
+                  </Text>
+                  <MiniStep label="+" a11y="Later" onPress={() => update({ arriveBy: addMinutes(arriveBy, 5) })} />
+                </View>
+              </View>
+            ) : (
+              <Row label="Arrive by" value="9:30 AM" strong />
+            )}
+            <Row label="Repeat" value={live ? 'Every day' : 'Mon – Fri'} />
+            <Row label={live ? 'Reminder' : 'Leave-by nudge'} value={live ? 'At the deadline' : 'From live traffic'} last />
           </View>
 
           <View style={{ gap: 8 }}>
@@ -70,7 +164,7 @@ export function ArriveSetupScreen() {
               {RADII.map((m) => {
                 const on = m === checkInRadius;
                 return (
-                  <Pressable key={m} onPress={() => setCheckInRadius(m)} accessibilityRole="button" style={[st.segBtn, on && { backgroundColor: colors.ink }]}>
+                  <Pressable key={m} onPress={() => update({ checkInRadius: m })} accessibilityRole="button" style={[st.segBtn, on && { backgroundColor: colors.ink }]}>
                     <Text style={[st.segText, on && { color: colors.white, fontWeight: '700' }]}>{m}m</Text>
                   </Pressable>
                 );
@@ -79,10 +173,18 @@ export function ArriveSetupScreen() {
           </View>
 
           <Spacer />
-          <Button label="Set mission · +30 pts" onPress={() => replace('arriveActive')} />
+          <Button label="Set mission · +30 pts" onPress={setMission} disabled={busy || (live && !office)} />
         </Screen>
       </View>
     </View>
+  );
+}
+
+function MiniStep({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} style={({ pressed }) => [st.miniStep, pressed && { backgroundColor: colors.soft }]}>
+      <Text style={{ fontSize: 18, fontWeight: '600', color: colors.ink }}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -98,6 +200,11 @@ function Row({ label, value, strong, last }: { label: string; value: string; str
 // ───────────────────────── On the way ─────────────────────────
 
 export function ArriveActiveScreen() {
+  const { live } = useApp();
+  return live ? <ArriveActiveLive /> : <ArriveActiveDemo />;
+}
+
+function ArriveActiveDemo() {
   const { back, go, replace, prove, checkInRadius } = useApp();
   const insets = useSafeAreaInsets();
   const { size, onLayout, at, k } = useMapFrame();
@@ -122,7 +229,6 @@ export function ArriveActiveScreen() {
   };
 
   const km = Math.max(0, ROUTE_KM * (1 - p));
-  const mins = Math.round(km * 2);
   const zone = at(MAP.work.x, MAP.work.y);
 
   return (
@@ -132,46 +238,193 @@ export function ArriveActiveScreen() {
       <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
         <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
       </View>
-
-      <View style={[st.topCard, { top: Math.max(insets.top, 10) }]}>
-        <IconButton icon="back" onPress={back} label="Back to Today" size={44} />
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={[type.eyebrow, { color: colors.ink2 }]}>Arrive mission</Text>
-          <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.4, color: colors.ink }}>Reach Work by 9:30</Text>
-          <Text style={[type.small, { color: colors.ink2 }]}>+30 pts when you check in</Text>
-        </View>
-      </View>
-
-      <View style={[st.bottomCard, { bottom: Math.max(insets.bottom, 16) }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.white }} />
-          <Text style={[type.eyebrow, { color: colors.white }]}>{arriving ? 'Arriving' : 'On the way'}</Text>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontSize: 26, fontWeight: '800', letterSpacing: -0.6, color: colors.white }}>Work</Text>
-            <Text style={[type.small, { color: colors.nightText3 }]}>Arrive by 9:30 · checks in within {checkInRadius}m</Text>
-          </View>
-          <View style={{ alignItems: 'flex-end' }}>
-            <Text style={{ fontSize: 30, fontWeight: '800', letterSpacing: -1, color: colors.white, fontVariant: ['tabular-nums'] }}>
-              {km.toFixed(1)}
-              <Text style={{ fontSize: 15, color: colors.nightText3 }}> km</Text>
-            </Text>
-            <Text style={{ fontSize: 12, color: colors.nightText3 }}>
-              {mins} min · ETA 9:11
-            </Text>
-          </View>
-        </View>
-        <View style={st.statusRow}>
-          <Text style={{ flex: 1, fontSize: 14, color: colors.white }}>On track · 19 min early</Text>
-          <Text style={[type.small, { color: colors.nightText3 }]}>Low power</Text>
-        </View>
-        <Text style={{ fontSize: 13, lineHeight: 19, color: colors.nightText3 }}>You'll be checked in automatically when you reach work. Nothing to tap.</Text>
+      <TopCard title="Reach Work by 9:30" onBack={back} top={Math.max(insets.top, 10)} />
+      <BottomCard
+        bottom={Math.max(insets.bottom, 16)}
+        status={arriving ? 'Arriving' : 'On the way'}
+        place="Work"
+        sub={`Arrive by 9:30 · checks in within ${checkInRadius}m`}
+        big={km.toFixed(1)}
+        unit="km"
+        small={`${Math.round(km * 2)} min · ETA 9:11`}
+        line="On track · 19 min early"
+        lineRight="Low power"
+        note="You'll be checked in automatically when you reach work. Nothing to tap."
+      >
         <View style={st.simRow}>
           <SimPill label="Simulate arrival" onPress={arrive} disabled={arriving} />
           <SimPill label="Skip to 9:30" onPress={() => go('arriveLate')} disabled={arriving} />
         </View>
+      </BottomCard>
+    </View>
+  );
+}
+
+function ArriveActiveLive() {
+  const { back, replace, prove, checkInRadius, office, arriveBy } = useApp();
+  const insets = useSafeAreaInsets();
+  const { size, onLayout, at, k } = useMapFrame();
+  const [fix, setFix] = useState<Fix | null>(null);
+  const [error, setError] = useState('');
+  const [denied, setDenied] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const startDist = useRef<number | null>(null);
+  const insideCount = useRef(0);
+  const done = useRef(false);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!office) return;
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    (async () => {
+      if (!(await askLocation())) return setDenied(true);
+      stop = await watchFixes(
+        (f) => {
+          if (cancelled || done.current) return;
+          setFix(f);
+          const d = distanceM(f, office);
+          if (startDist.current === null) startDist.current = Math.max(d, 1);
+          // Inside the zone with a good fix, twice in a row, so one GPS jump can't check you in.
+          insideCount.current = d <= checkInRadius && f.accuracy <= GOOD_ACCURACY_M ? insideCount.current + 1 : 0;
+          if (insideCount.current >= 2) {
+            done.current = true;
+            const lateMin = (Date.now() - deadlineToday(arriveBy).getTime()) / 60000;
+            const factor = lateMin <= 0 ? 1 : lateMin <= LATE_GRACE_MIN ? 0.5 : 0;
+            prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${Math.round(-lateMin)} min early` : `${Math.round(lateMin)} min late` } });
+            replace('arriveDone');
+          }
+        },
+        (msg) => setError(msg),
+      );
+    })();
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [office, checkInRadius, arriveBy, prove, replace]);
+
+  if (!office) {
+    return (
+      <Screen gap={16}>
+        <TopCardInline onBack={back} />
+        <Text style={[type.title, { color: colors.ink }]}>Save your office first</Text>
+        <Text style={[type.body, { color: colors.ink2 }]}>Earlybird needs to know where your office is to check you in.</Text>
+        <Spacer />
+        <Button label="Set up Arrive" onPress={() => replace('arriveSetup')} />
+      </Screen>
+    );
+  }
+
+  const dist = fix ? distanceM(fix, office) : null;
+  const p = dist !== null && startDist.current ? Math.max(0, Math.min(0.95, 1 - dist / startDist.current)) : 0;
+  const minsLeft = (deadlineToday(arriveBy).getTime() - now) / 60000;
+  const eta = fix && dist !== null && fix.speed && fix.speed > 1 ? Math.round(dist / fix.speed / 60) : null;
+  const inside = dist !== null && dist <= checkInRadius;
+  const status = denied ? 'Location off' : !fix ? 'Finding you' : inside ? 'Inside the zone' : 'On the way';
+  const zone = at(MAP.work.x, MAP.work.y);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }} onLayout={onLayout}>
+      <StatusBar style="dark" />
+      <StreetMap width={size.w} height={size.h} zoneRadius={zonePx(checkInRadius)} progress={p} style={StyleSheet.absoluteFill} />
+      <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
+        <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
       </View>
+      <TopCard title={`Reach ${office.label} by ${fmtClock(arriveBy)}`} onBack={back} top={Math.max(insets.top, 10)} />
+      <BottomCard
+        bottom={Math.max(insets.bottom, 16)}
+        status={status}
+        place={office.label}
+        sub={`Arrive by ${fmtClock(arriveBy)} ${meridiem(arriveBy)} · checks in within ${checkInRadius}m`}
+        big={dist === null ? '–' : dist >= 1000 ? (dist / 1000).toFixed(1) : String(Math.round(dist))}
+        unit={dist !== null && dist < 1000 ? 'm' : 'km'}
+        small={eta !== null ? `about ${eta} min at this speed` : fix ? `GPS ±${Math.round(fix.accuracy)} m` : 'Waiting for GPS…'}
+        line={minsLeft >= 0 ? `${Math.round(minsLeft)} min until ${fmtClock(arriveBy)}` : `${Math.round(-minsLeft)} min late`}
+        lineRight={fix ? `GPS ±${Math.round(fix.accuracy)} m` : ''}
+        note={
+          denied
+            ? 'Location is off for Earlybird. Turn it on in Settings to check in.'
+            : inside
+              ? 'Confirming your position…'
+              : error
+                ? `GPS problem: ${error}`
+                : 'Keep Earlybird open. You’ll be checked in automatically inside the zone.'
+        }
+      >
+        {denied ? <Button label="Open Settings" variant="inverse" onPress={() => Linking.openSettings()} style={{ height: 48 }} /> : null}
+      </BottomCard>
+    </View>
+  );
+}
+
+function TopCard({ title, onBack, top }: { title: string; onBack: () => void; top: number }) {
+  return (
+    <View style={[st.topCard, { top }]}>
+      <IconButton icon="back" onPress={onBack} label="Back to Today" size={44} />
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={[type.eyebrow, { color: colors.ink2 }]}>Arrive mission</Text>
+        <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.4, color: colors.ink }} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={[type.small, { color: colors.ink2 }]}>+30 pts when you check in</Text>
+      </View>
+    </View>
+  );
+}
+
+function TopCardInline({ onBack }: { onBack: () => void }) {
+  return (
+    <View style={{ height: 44, justifyContent: 'center' }}>
+      <IconButton icon="back" onPress={onBack} label="Back" />
+    </View>
+  );
+}
+
+function BottomCard(props: {
+  bottom: number;
+  status: string;
+  place: string;
+  sub: string;
+  big: string;
+  unit: string;
+  small: string;
+  line: string;
+  lineRight: string;
+  note: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <View style={[st.bottomCard, { bottom: props.bottom }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.white }} />
+        <Text style={[type.eyebrow, { color: colors.white }]}>{props.status}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 26, fontWeight: '800', letterSpacing: -0.6, color: colors.white }} numberOfLines={1}>
+            {props.place}
+          </Text>
+          <Text style={[type.small, { color: colors.nightText3 }]}>{props.sub}</Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={{ fontSize: 30, fontWeight: '800', letterSpacing: -1, color: colors.white, fontVariant: ['tabular-nums'] }}>
+            {props.big}
+            <Text style={{ fontSize: 15, color: colors.nightText3 }}> {props.unit}</Text>
+          </Text>
+          <Text style={{ fontSize: 12, color: colors.nightText3 }}>{props.small}</Text>
+        </View>
+      </View>
+      <View style={st.statusRow}>
+        <Text style={{ flex: 1, fontSize: 14, color: colors.white }}>{props.line}</Text>
+        <Text style={[type.small, { color: colors.nightText3 }]}>{props.lineRight}</Text>
+      </View>
+      <Text style={{ fontSize: 13, lineHeight: 19, color: colors.nightText3 }}>{props.note}</Text>
+      {props.children}
     </View>
   );
 }
@@ -193,17 +446,24 @@ export function SimPill({ label, onPress, disabled, dark = true }: { label: stri
 // ───────────────────────── Deadline nudge ─────────────────────────
 
 export function ArriveLateScreen() {
-  const { replace, goHome } = useApp();
+  const { replace, goHome, live, arriveBy, office } = useApp();
+  const t = live ? arriveBy : { h: 9, m: 30 };
+  const grace = addMinutes(t, LATE_GRACE_MIN);
+  const place = live && office ? office.label : 'the office';
   return (
     <Screen dark gap={16}>
       <MissionTag label="Arrive mission" />
-      <AlarmClock time="9:30" meridiem="AM" />
+      <AlarmClock time={fmtClock(t)} meridiem={meridiem(t)} />
       <View style={{ gap: 10 }}>
-        <Text style={[type.hero, { color: colors.white }]}>You're not at the office yet.</Text>
-        <Text style={[type.lead, { color: colors.nightText2 }]}>1.1 km to go. This keeps ringing until you check in.</Text>
-        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.white }}>Arrive by 9:45 for half points (+15)</Text>
+        <Text style={[type.hero, { color: colors.white }]}>You're not at {place} yet.</Text>
+        <Text style={[type.lead, { color: colors.nightText2 }]}>
+          {live ? 'Open the map to check in when you get there.' : '1.1 km to go.'} This keeps ringing until you check in.
+        </Text>
+        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.white }}>
+          Arrive by {fmtClock(grace)} for half points (+15)
+        </Text>
       </View>
-      <Button label="Open directions" icon="directions" variant="inverse" onPress={() => replace('arriveActive')} />
+      <Button label={live ? 'Open the map' : 'Open directions'} icon="directions" variant="inverse" onPress={() => replace('arriveActive')} />
       <Button label="Working from home today" variant="ghostDark" onPress={goHome} />
     </Screen>
   );
@@ -212,8 +472,11 @@ export function ArriveLateScreen() {
 // ───────────────────────── Checked in ─────────────────────────
 
 export function ArriveDoneScreen() {
-  const { goHome, lastEarned, points } = useApp();
+  const { goHome, lastEarned, points, live, proofs, office } = useApp();
   const earned = lastEarned.arrive ?? { base: 30, streak: 6, perfect: 0, total: 36 };
+  const proof = proofs.arrive;
+  const missed = live && earned.factor === 0;
+  const line = live && proof ? `${office?.label ?? 'Office'} · ${fmtTime(proof.at)} · ${proof.note ?? ''}` : 'Office · 9:12 AM · 18 min early';
   return (
     <Screen gap={18}>
       <View style={{ flex: 1, minHeight: 300, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
@@ -223,11 +486,18 @@ export function ArriveDoneScreen() {
           </View>
         </Pop>
         <Text style={[type.display, { color: colors.ink, textAlign: 'center' }]}>Checked in.</Text>
-        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>Office · 9:12 AM · 18 min early</Text>
+        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>{line}</Text>
       </View>
-      <EarnedCard earned={earned} what="arriving" />
+      {missed ? (
+        <View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 20, gap: 4 }}>
+          <Text style={[type.eyebrow, { color: colors.nightText3 }]}>Too late for points</Text>
+          <Text style={{ fontSize: 15, color: colors.white, lineHeight: 22 }}>More than {LATE_GRACE_MIN} minutes after the deadline. Tomorrow's a new mission.</Text>
+        </View>
+      ) : (
+        <EarnedCard earned={earned} what={earned.factor === 0.5 ? 'arriving (late, half)' : 'arriving'} />
+      )}
       <Stats>
-        <StatTile value="5 of 5" label="on time this week" />
+        {live && proof ? <StatTile value={fmtTime(proof.at)} label="checked in" /> : <StatTile value="5 of 5" label="on time this week" />}
         <StatTile value={fmt(points)} label="points balance" />
       </Stats>
       <Button label="Back to Today" onPress={goHome} />
@@ -241,6 +511,19 @@ const st = StyleSheet.create({
   sheet: { flex: 1, marginTop: -32, backgroundColor: colors.white, borderTopLeftRadius: 32, borderTopRightRadius: 32, overflow: 'hidden' },
   rows: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardLine, borderRadius: 18, paddingVertical: 4, paddingHorizontal: 16 },
   row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  input: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    backgroundColor: colors.white,
+    paddingHorizontal: 12,
+    fontSize: 15,
+    color: colors.ink,
+  },
+  findBtn: { height: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  miniStep: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E0E0E0', alignItems: 'center', justifyContent: 'center' },
   segment: { flexDirection: 'row', gap: 4, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardLine, borderRadius: 14, padding: 4 },
   segBtn: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   segText: { fontSize: 14, fontWeight: '600', color: colors.ink2 },

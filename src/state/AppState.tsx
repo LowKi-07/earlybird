@@ -1,100 +1,213 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { Hunt, Place } from '../data/mock';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import { MISSIONS, MissionKind, PERFECT_DAY_BONUS, START_POINTS, START_STEPS, STREAK_DAYS, streakBonus } from '../data/mock';
+import { load, save } from '../device/storage';
+import { Place } from '../device/geo';
+import { cancelArrive, cancelMove, cancelWake } from '../device/notify';
 
 export type RouteName =
-  | 'home'
-  | 'create'
-  | 'homeIntro'
-  | 'scan'
-  | 'homeMapped'
-  | 'arSetup'
-  | 'homeAlarm'
-  | 'arHunt'
-  | 'homeComplete'
-  | 'travelMap'
-  | 'travelActive'
-  | 'travelAlarm'
-  | 'travelComplete';
+  | 'today'
+  | 'newMission'
+  | 'configure'
+  | 'missionSet'
+  | 'progress'
+  | 'rewards'
+  | 'wakeQr'
+  | 'wakeSetup'
+  | 'wakeRing'
+  | 'wakeHunt'
+  | 'wakeScan'
+  | 'wakeFound'
+  | 'arriveSetup'
+  | 'arriveActive'
+  | 'arriveLate'
+  | 'arriveDone'
+  | 'stepsActive'
+  | 'stepsNudge'
+  | 'stepsDone'
+  | 'taskDue'
+  | 'taskProof'
+  | 'taskDone';
 
-type Alarm = { hour: number; minute: number };
-type Travel = { place: Place; radius: number; active: boolean };
+export type Earned = { base: number; streak: number; perfect: number; total: number; factor?: number };
+export type Proof = { at: number; photo?: string; note?: string };
+export type Clock = { h: number; m: number };
 
-type AppState = {
-  // navigation
+// Web (the phone preview link) can't use the phone's sensors, so it always runs the demo.
+export const CAN_GO_LIVE = Platform.OS !== 'web';
+
+type Saved = {
+  demo: boolean;
+  office: Place | null;
+  arriveBy: Clock;
+  checkInRadius: number;
+  wakeTime: Clock;
+  tvPhoto: string | null; // small base64 JPEG of the wake spot
+  wakeCode: string; // printed QR backup
+  day: string; // today's progress below resets when the date changes
+  points: number;
+  proved: Record<MissionKind, boolean>;
+  lastEarned: Partial<Record<MissionKind, Earned>>;
+  proofs: Partial<Record<MissionKind, Proof>>;
+  redeemed: string[];
+};
+
+type AppState = Saved & {
+  ready: boolean;
+  live: boolean; // real sensors in use
   route: RouteName;
   depth: number;
   go: (r: RouteName) => void;
   replace: (r: RouteName) => void;
   back: () => void;
   goHome: () => void;
-  reset: (routes: RouteName[]) => void;
 
-  // mock data
-  userName: string;
-  homeMapped: boolean;
-  setHomeMapped: (v: boolean) => void;
-  alarm: Alarm | null;
-  setAlarm: (a: Alarm | null) => void;
-  hunt: Hunt | null;
-  setHunt: (h: Hunt | null) => void;
-  found: string[];
-  markFound: (id: string) => void;
-  travel: Travel | null;
-  setTravel: (t: Travel | null) => void;
+  streak: number;
+  prove: (id: MissionKind, opts?: { factor?: number; proof?: Omit<Proof, 'at'> }) => void;
+  steps: number;
+  setSteps: (n: number) => void;
+  draftKind: MissionKind;
+  setDraftKind: (k: MissionKind) => void;
+  redeem: (id: string, cost: number) => void;
+  update: (patch: Partial<Saved>) => void;
+  setDemo: (demo: boolean) => void;
   resetPrototype: () => void;
 };
 
 const Ctx = createContext<AppState | null>(null);
+const KEY = 'earlybird.v1';
+
+// Local calendar date (not UTC), so the day rolls over at local midnight.
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+const NONE: Record<MissionKind, boolean> = { wake: false, arrive: false, move: false, do: false };
+// The demo opens with the wake-up already proved, as in the design.
+const startProved = (demo: boolean) => (demo ? { ...NONE, wake: true } : { ...NONE });
+const randomCode = () => Math.random().toString(36).slice(2, 10);
+
+const fresh = (demo: boolean): Saved => ({
+  demo,
+  office: null,
+  arriveBy: { h: 9, m: 30 },
+  checkInRadius: 100,
+  wakeTime: { h: 7, m: 0 },
+  tvPhoto: null,
+  wakeCode: randomCode(),
+  day: today(),
+  points: START_POINTS,
+  proved: startProved(demo),
+  lastEarned: {},
+  proofs: {},
+  redeemed: [],
+});
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
-  const [stack, setStack] = useState<RouteName[]>(['home']);
-  const [homeMapped, setHomeMapped] = useState(false);
-  const [alarm, setAlarm] = useState<Alarm | null>({ hour: 7, minute: 0 });
-  const [hunt, setHunt] = useState<Hunt | null>(null);
-  const [found, setFound] = useState<string[]>(['cat']);
-  const [travel, setTravel] = useState<Travel | null>(null);
+  const [stack, setStack] = useState<RouteName[]>(['today']);
+  const [saved, setSaved] = useState<Saved>(() => fresh(!CAN_GO_LIVE));
+  const [ready, setReady] = useState(!CAN_GO_LIVE);
+  const [steps, setSteps] = useState(START_STEPS);
+  const [draftKind, setDraftKind] = useState<MissionKind>('move');
+  const hydrated = useRef(!CAN_GO_LIVE);
+
+  // Load what the phone remembers; start a new day's missions if the date changed.
+  useEffect(() => {
+    if (!CAN_GO_LIVE) return;
+    load<Saved>(KEY).then((s) => {
+      if (s) {
+        const merged = { ...fresh(s.demo), ...s };
+        if (merged.day !== today()) {
+          Object.assign(merged, { day: today(), proved: startProved(merged.demo), lastEarned: {}, proofs: {} });
+        }
+        setSaved(merged);
+        if (!merged.demo) setSteps(0);
+      } else {
+        setSteps(0);
+      }
+      hydrated.current = true;
+      setReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (CAN_GO_LIVE && hydrated.current) save(KEY, saved);
+  }, [saved]);
+
+  const update = useCallback((patch: Partial<Saved>) => setSaved((s) => ({ ...s, ...patch })), []);
 
   const go = useCallback((r: RouteName) => setStack((s) => [...s, r]), []);
   const replace = useCallback((r: RouteName) => setStack((s) => [...s.slice(0, -1), r]), []);
   const back = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)), []);
-  const goHome = useCallback(() => setStack(['home']), []);
-  const reset = useCallback((routes: RouteName[]) => setStack(routes), []);
-  const markFound = useCallback(
-    (id: string) => setFound((f) => (f.includes(id) ? f : [...f, id])),
-    [],
-  );
-  const resetPrototype = useCallback(() => {
-    setHomeMapped(false);
-    setAlarm({ hour: 7, minute: 0 });
-    setHunt(null);
-    setFound(['cat']);
-    setTravel(null);
-    setStack(['home']);
+  const goHome = useCallback(() => setStack(['today']), []);
+
+  // Proving a mission earns base + streak bonus (scaled by `factor`, e.g. 0.5 when late), plus a
+  // perfect-day bonus if it was the last one. Replaying a proved mission doesn't pay out twice.
+  const prove = useCallback((id: MissionKind, opts: { factor?: number; proof?: Omit<Proof, 'at'> } = {}) => {
+    setSaved((s) => {
+      const factor = opts.factor ?? 1;
+      const base = Math.round(MISSIONS.find((m) => m.id === id)!.base * factor);
+      const others = MISSIONS.filter((m) => m.id !== id).every((m) => s.proved[m.id]);
+      const streak = streakBonus(base);
+      if (s.proved[id]) {
+        if (s.lastEarned[id]) return s;
+        return { ...s, lastEarned: { ...s.lastEarned, [id]: { base, streak, perfect: 0, total: base + streak } } };
+      }
+      const perfect = others && factor > 0 ? PERFECT_DAY_BONUS : 0;
+      const earned: Earned = { base, streak, perfect, total: base + streak + perfect, factor };
+      return {
+        ...s,
+        points: s.points + earned.total,
+        proved: { ...s.proved, [id]: true },
+        lastEarned: { ...s.lastEarned, [id]: earned },
+        proofs: { ...s.proofs, [id]: { at: Date.now(), ...opts.proof } },
+      };
+    });
+    if (id === 'wake') cancelWake();
+    if (id === 'arrive') cancelArrive();
+    if (id === 'move') cancelMove();
   }, []);
+
+  const redeem = useCallback((id: string, cost: number) => {
+    setSaved((s) => (s.points < cost || s.redeemed.includes(id) ? s : { ...s, points: s.points - cost, redeemed: [...s.redeemed, id] }));
+  }, []);
+
+  const setDemo = useCallback((demo: boolean) => {
+    setSaved((s) => ({ ...s, demo, proved: startProved(demo), lastEarned: {}, proofs: {} }));
+    setSteps(demo ? START_STEPS : 0);
+    setStack(['today']);
+  }, []);
+
+  // Clears today's progress and points; keeps the office, TV photo and alarm times.
+  const resetPrototype = useCallback(() => {
+    setSaved((s) => ({ ...s, points: START_POINTS, proved: startProved(s.demo), lastEarned: {}, proofs: {}, redeemed: [] }));
+    setSteps(saved.demo ? START_STEPS : 0);
+    setStack(['today']);
+  }, [saved.demo]);
 
   const value = useMemo<AppState>(
     () => ({
+      ...saved,
+      ready,
+      live: CAN_GO_LIVE && !saved.demo,
       route: stack[stack.length - 1],
       depth: stack.length,
       go,
       replace,
       back,
       goHome,
-      reset,
-      userName: 'Kishore',
-      homeMapped,
-      setHomeMapped,
-      alarm,
-      setAlarm,
-      hunt,
-      setHunt,
-      found,
-      markFound,
-      travel,
-      setTravel,
+      streak: STREAK_DAYS,
+      prove,
+      steps,
+      setSteps,
+      draftKind,
+      setDraftKind,
+      redeem,
+      update,
+      setDemo,
       resetPrototype,
     }),
-    [stack, homeMapped, alarm, hunt, found, travel, go, replace, back, goHome, reset, markFound, resetPrototype],
+    [saved, ready, stack, go, replace, back, goHome, prove, steps, draftKind, redeem, update, setDemo, resetPrototype],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -105,3 +218,11 @@ export function useApp() {
   if (!v) throw new Error('useApp must be used inside AppStateProvider');
   return v;
 }
+
+export const fmtClock = ({ h, m }: Clock) => `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')}`;
+export const meridiem = ({ h }: Clock) => (h < 12 ? 'AM' : 'PM');
+export const addMinutes = ({ h, m }: Clock, d: number): Clock => {
+  const t = (((h * 60 + m + d) % 1440) + 1440) % 1440;
+  return { h: Math.floor(t / 60), m: t % 60 };
+};
+export const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

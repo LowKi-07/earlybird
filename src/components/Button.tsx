@@ -1,64 +1,58 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
+import { Icon, IconName } from './Icon';
 
-type Variant = 'primary' | 'inverse' | 'secondary' | 'ghost' | 'glass';
+type Variant = 'primary' | 'inverse' | 'ghost' | 'ghostDark';
 
 type Props = {
   label: string;
   onPress?: () => void;
   variant?: Variant;
-  icon?: keyof typeof Ionicons.glyphMap;
-  size?: 'lg' | 'md' | 'sm';
+  icon?: IconName;
   disabled?: boolean;
   style?: ViewStyle;
 };
 
-const palette: Record<Variant, { bg: string; fg: string; border?: string }> = {
+const palette: Record<Variant, { bg: string; fg: string }> = {
   primary: { bg: colors.ink, fg: colors.white },
   inverse: { bg: colors.white, fg: colors.ink }, // for dark screens
-  secondary: { bg: colors.card, fg: colors.ink, border: colors.line },
   ghost: { bg: 'transparent', fg: colors.ink2 },
-  glass: { bg: 'rgba(255,255,255,0.08)', fg: colors.white, border: 'rgba(255,255,255,0.16)' },
+  ghostDark: { bg: 'transparent', fg: colors.nightText2 },
 };
 
-export function Button({ label, onPress, variant = 'primary', icon, size = 'lg', disabled, style }: Props) {
+// 60px pill: the main action at the bottom of a screen. Ghost variants are 44px text buttons.
+export function Button({ label, onPress, variant = 'primary', icon, disabled, style }: Props) {
   const p = palette[variant];
-  const h = size === 'lg' ? 60 : size === 'md' ? 48 : 36;
-  const fs = size === 'lg' ? 17 : size === 'md' ? 15 : 13;
+  const ghost = variant === 'ghost' || variant === 'ghostDark';
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
       style={({ pressed }) => [
         styles.base,
         {
-          height: h,
-          paddingHorizontal: size === 'sm' ? 14 : 22,
+          height: ghost ? 44 : 60,
           backgroundColor: p.bg,
-          borderColor: p.border ?? 'transparent',
-          opacity: disabled ? 0.4 : 1,
-          transform: [{ scale: pressed ? 0.97 : 1 }],
+          opacity: disabled ? 0.4 : pressed && ghost ? 0.6 : 1,
+          transform: [{ scale: pressed && !ghost ? 0.98 : 1 }],
         },
         style,
       ]}
     >
       <View style={styles.row}>
-        {icon ? <Ionicons name={icon} size={fs + 3} color={p.fg} /> : null}
-        <Text style={[styles.label, { color: p.fg, fontSize: fs }]}>{label}</Text>
+        {icon ? <Icon name={icon} size={20} strokeWidth={2.2} color={p.fg} /> : null}
+        <Text style={[styles.label, { color: p.fg, fontSize: ghost ? 15 : 17, fontWeight: ghost ? '600' : '700' }]}>
+          {label}
+        </Text>
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  base: {
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  base: { borderRadius: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  label: { fontWeight: '700', letterSpacing: 0.2 },
+  label: {},
 });

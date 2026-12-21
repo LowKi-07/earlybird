@@ -20,6 +20,28 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Earlybird checks your location to confirm you reached your Arrive destination."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Earlybird uses the camera to scan your TV and take photo proof of tasks.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Earlybird counts your steps for Move missions."
+        }
+      ],
+      "expo-notifications"
+    ]
   }
 }

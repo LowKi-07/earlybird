@@ -4,41 +4,55 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppStateProvider, RouteName, useApp } from './src/state/AppState';
 import { WEB_FRAME } from './src/components/useScreenWidth';
 import { colors, ND } from './src/theme';
-import { HomeScreen } from './src/screens/HomeScreen';
-import { CreateAlarmScreen } from './src/screens/CreateAlarmScreen';
-import { HomeIntroScreen } from './src/screens/HomeIntroScreen';
-import { ScanScreen } from './src/screens/ScanScreen';
-import { HomeMappedScreen } from './src/screens/HomeMappedScreen';
-import { ARSetupScreen } from './src/screens/ARSetupScreen';
-import { HomeAlarmScreen } from './src/screens/HomeAlarmScreen';
-import { ARHuntScreen } from './src/screens/ARHuntScreen';
-import { HomeCompleteScreen, TravelCompleteScreen } from './src/screens/CompleteScreen';
-import { TravelMapScreen } from './src/screens/TravelMapScreen';
-import { TravelActiveScreen } from './src/screens/TravelActiveScreen';
-import { TravelAlarmScreen } from './src/screens/TravelAlarmScreen';
+import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, RewardsScreen, TodayScreen } from './src/screens/HomeScreens';
+import { WakeFoundScreen, WakeHuntScreen, WakeQrScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
+import { onNotificationTap, setupNotifications } from './src/device/notify';
+import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
+import {
+  StepsActiveScreen,
+  StepsDoneScreen,
+  StepsNudgeScreen,
+  TaskDoneScreen,
+  TaskDueScreen,
+  TaskProofScreen,
+} from './src/screens/MoveDoScreens';
 
 const SCREENS: Record<RouteName, React.ComponentType> = {
-  home: HomeScreen,
-  create: CreateAlarmScreen,
-  homeIntro: HomeIntroScreen,
-  scan: ScanScreen,
-  homeMapped: HomeMappedScreen,
-  arSetup: ARSetupScreen,
-  homeAlarm: HomeAlarmScreen,
-  arHunt: ARHuntScreen,
-  homeComplete: HomeCompleteScreen,
-  travelMap: TravelMapScreen,
-  travelActive: TravelActiveScreen,
-  travelAlarm: TravelAlarmScreen,
-  travelComplete: TravelCompleteScreen,
+  today: TodayScreen,
+  newMission: NewMissionScreen,
+  configure: ConfigureScreen,
+  missionSet: MissionSetScreen,
+  progress: ProgressScreen,
+  rewards: RewardsScreen,
+  wakeQr: WakeQrScreen,
+  wakeSetup: WakeSetupScreen,
+  wakeRing: WakeRingScreen,
+  wakeHunt: WakeHuntScreen,
+  wakeScan: WakeScanScreen,
+  wakeFound: WakeFoundScreen,
+  arriveSetup: ArriveSetupScreen,
+  arriveActive: ArriveActiveScreen,
+  arriveLate: ArriveLateScreen,
+  arriveDone: ArriveDoneScreen,
+  stepsActive: StepsActiveScreen,
+  stepsNudge: StepsNudgeScreen,
+  stepsDone: StepsDoneScreen,
+  taskDue: TaskDueScreen,
+  taskProof: TaskProofScreen,
+  taskDone: TaskDoneScreen,
 };
 
-// Screens with a night background — the container matches so dark→dark transitions don't flash.
-const DARK: RouteName[] = ['homeIntro', 'scan', 'homeMapped', 'homeAlarm', 'arHunt', 'travelAlarm'];
+// Screens with a dark background — the container matches so dark→dark transitions don't flash.
+const DARK: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan', 'arriveLate', 'stepsNudge', 'taskDue', 'taskProof'];
 
 // Minimal navigator: render the top route and fade/slide it in whenever it changes.
+setupNotifications();
+
 function Navigator() {
-  const { route, depth } = useApp();
+  const { route, depth, ready, go } = useApp();
+
+  // Tapping an alarm notification opens its mission screen.
+  useEffect(() => (ready ? onNotificationTap(go) : undefined), [ready, go]);
   const anim = useRef(new Animated.Value(1)).current;
   const prevDepth = useRef(depth);
   const dir = useRef(1);
@@ -51,6 +65,7 @@ function Navigator() {
   }, [route, depth, anim]);
 
   const Current = SCREENS[route];
+  if (!ready) return <View style={[styles.fill, { backgroundColor: colors.paper }]} />;
   return (
     <View style={[styles.fill, { backgroundColor: DARK.includes(route) ? colors.night : colors.paper }]}>
       <Animated.View

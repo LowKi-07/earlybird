@@ -1,15 +1,46 @@
-# Earlybird: alarm prototype
+# Earlybird: prove-it missions
 
-A clickable UX prototype for an alarm you can't dismiss without physically doing something.
-Everything is simulated: no AR, camera, GPS, maps API, or real alarms.
+An app that won't let you off until you prove you did the thing.
+Four kinds of missions, each with its own proof, and points you spend on rewards.
+
+It runs in two modes:
+- **Demo** (the web preview, or Demo mode switched on in Progress): everything is simulated with mock data.
+- **Live** (on a phone in Expo Go): real GPS check-in, camera, step count and notifications. No backend yet;
+  everything is saved on the phone.
 
 ## Run
 
 ```bash
 npm install
 npm run web      # opens in the browser inside a phone frame
-npm start        # scan the QR code with Expo Go to try it on a phone
+npm start        # scan the QR code with Expo Go to try it on a phone (live mode)
 ```
+
+## Test it for real on an iPhone (free, Expo Go)
+
+1. **Gemini key (for the TV check).** At aistudio.google.com create a separate API key for Earlybird.
+   Copy `.env.example` to `.env` and put the key after `EXPO_PUBLIC_GEMINI_API_KEY=`.
+   `.env` is ignored by git: never commit it or paste the key anywhere else. Without a key, the
+   Wake-up mission still works with the printed backup QR code.
+2. **Start the server on the Mac and keep it awake:**
+   ```bash
+   git pull && npm install
+   caffeinate -dis &          # stops the Mac sleeping
+   npx expo start --tunnel    # --tunnel lets the phone reach the Mac over mobile data
+   ```
+3. **On the iPhone** install Expo Go, scan the QR code with the camera, and allow location, camera,
+   motion and notifications when asked.
+4. **Set up the missions** (Progress → the K button, or tap a mission on Today):
+   - Wake-up: take a photo of your TV from where you'll stand, pick the alarm time, and print the backup QR code.
+   - Arrive: at the office tap "Use my current location" (or type the address), pick the deadline and zone.
+   - Move: nothing to set up; it reads your steps since midnight.
+
+What to expect in Expo Go:
+- Location and steps only update while Earlybird is open on screen. Open the app when you reach the office
+  and it checks you in within a few seconds (inside the zone, GPS accurate to 50 m, two readings in a row).
+- The wake alarm is a series of notifications (every minute for 6 minutes), not a ringing alarm on a locked phone.
+- If iOS closes Expo Go, reopening it reloads the app from the Mac, so the Mac must stay on at home.
+- The TV photo is checked by Gemini (needs internet). Photos are sent to Google for that check only.
 
 ## Working from Claude on mobile (cloud sessions)
 
@@ -20,24 +51,28 @@ https://claude.ai/artifact/K8Do9JB2sLpH8WqTFN5w2z (details in `CLAUDE.md`).
 
 ## Flows
 
-**Home AR:** Home → Create Alarm → Home AR → *Let's map your home* → fake scan → floor plan →
-alarm setup (7:00, preview tomorrow's surprise) → Simulate alarm → *GOOD MORNING* → START AR →
-Move closer ×3 → Find character → *FOUND!* → Complete alarm → *You're awake!*
+Start on **Today** (4 missions; Wake is already proved). Tap a mission to open it.
 
-**Travel:** Home → Travel → search "Mysore" → Mysore Palace → radius → Activate →
-Simulate arrival → *WAKE UP* → Stop alarm.
+- **Wake up** (+20): ringing alarm → *I'm up* → steps count down to your TV → scan → TV recognised →
+  tap the coupon → *Alarm off.* Setup: New mission → Wake up → *Record my route*.
+- **Arrive** (+30): live map on the way to Work → *▶ Simulate arrival* → *Checked in.*
+  *▶ Skip to 9:30* shows the deadline alarm. Setup: New mission → Arrive (pick the check-in radius).
+- **Move** (+40): step ring → *Start a walk* counts up to 10,000 → *Goal reached.*
+  *▶ Skip to 8:00 PM* shows the evening nudge.
+- **Do** (+50): 6:00 PM deadline → *Prove it* → photo, checklist or focus timer → *Proved.*
 
-Shortcuts: the **Simulate** pill on the home alarm card jumps straight to the ringing alarm.
-**Reset** at the bottom of Home restores first-run state (unmapped home, no travel alarm).
+Each proof adds a 20% streak bonus; the last mission of the day adds +25 for a perfect day.
+The points pill opens **Rewards** (redeem with your balance); the **K** avatar opens **Progress**,
+which has **Reset demo** at the bottom.
 
 ## Structure
 
 ```
-App.tsx                 tiny stack navigator + web phone frame
-src/theme.ts            colors, type scale (lime = Home AR, coral = Travel)
-src/data/mock.ts        characters, rooms, places, random hunt
-src/state/AppState.tsx  local mock state + navigation
-src/components/         AlarmCard, AlarmScreen, ARMock, BottomSheet, Button, Character,
-                        FloorPlan, MapMock, ProgressIndicator, ScanMock, Screen, Motion
-src/screens/            one file per screen
+App.tsx                  tiny stack navigator + web phone frame
+src/theme.ts             colour tokens and type scale
+src/data/mock.ts         missions, points, rewards
+src/state/AppState.tsx   local mock state + navigation
+src/components/          Screen, Button, Icon, UI (cards, rings, alarm clock), Illustrations
+src/screens/             HomeScreens (Today, New mission, Progress, Rewards), WakeScreens,
+                         ArriveScreens, MoveDoScreens
 ```

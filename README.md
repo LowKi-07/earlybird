@@ -25,8 +25,15 @@ npm start        # scan the QR code with Expo Go to try it on a phone (live mode
 2. **Start the server on the Mac and keep it awake:**
    ```bash
    git pull && npm install
+   npm install --no-save @expo/ngrok@^4.1.0   # tunnel tool; re-run after a later npm install
    caffeinate -dis &          # stops the Mac sleeping
-   npx expo start --tunnel    # --tunnel lets the phone reach the Mac over mobile data
+   npx expo start --tunnel ngrok   # lets the phone reach the Mac over mobile data
+   ```
+   Plain `--tunnel` needs an Expo account login (`npx expo login`); `--tunnel ngrok` doesn't.
+   If npm fails with "Invalid URL" or a cache permission error (a work `~/.npmrc`), add a project-only
+   `.npmrc` in this folder (it is git-ignored):
+   ```bash
+   printf "registry=https://registry.npmjs.org/\ncache=$HOME/.npm-earlybird\n" > .npmrc
    ```
 3. **On the iPhone** install Expo Go, scan the QR code with the camera, and allow location, camera,
    motion and notifications when asked.

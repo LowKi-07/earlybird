@@ -9,14 +9,27 @@ const native = Platform.OS !== 'web';
 export function setupNotifications() {
   if (!native) return;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    // While Earlybird is open it rings the wake alarm itself, so the wake notifications stay quiet.
+    handleNotification: async (n) => {
+      const wake = n.request.content.data?.route === 'wakeRing';
+      return { shouldShowBanner: !wake, shouldShowList: true, shouldPlaySound: !wake, shouldSetBadge: false };
+    },
   });
+  if (Platform.OS === 'android') {
+    Notifications.setNotificationChannelAsync(ALARM_CHANNEL, {
+      name: 'Alarms',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 600, 400, 600],
+      sound: 'default',
+      bypassDnd: true,
+    }).catch(() => {});
+  }
 }
+
+const ALARM_CHANNEL = 'alarm';
+// iOS keeps at most 64 pending notifications; the wake alarm uses 30 of them.
+const WAKE_REPEATS = 30;
+const WAKE_EVERY_S = 20;
 
 export async function askNotifications(): Promise<boolean> {
   if (!native) return false;
@@ -43,19 +56,31 @@ async function at(id: string, date: Date, title: string, body: string, route: No
   await Notifications.scheduleNotificationAsync({
     identifier: id,
     content: { title, body, sound: true, data: { route } },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, channelId: ALARM_CHANNEL },
   });
 }
 
-// Wake: one notification at the wake time, then a nag every minute for 5 minutes, like an alarm that keeps ringing.
-export async function scheduleWake(hour: number, minute: number) {
+// Wake: a notification at the wake time, then one every 20 seconds for 10 minutes, so the phone keeps
+// buzzing in other apps. (Expo Go can't ring over other apps like the Clock alarm; that needs AlarmKit
+// in an installed build.) Opening Earlybird rings for real. `skipToday` starts from tomorrow.
+export async function scheduleWake(hour: number, minute: number, skipToday = false) {
   if (!native) return;
   await cancelPrefix('wake');
-  const first = nextAt(hour, minute);
-  for (let i = 0; i <= 5; i++) {
-    const d = new Date(first.getTime() + i * 60000);
-    await at(`wake-${i}`, d, i === 0 ? 'Good morning' : 'Alarm still ringing', 'Walk to your TV and scan it to stop the alarm.', 'wakeRing');
+  const from = new Date();
+  if (skipToday) from.setHours(23, 59, 59, 0);
+  const first = nextAt(hour, minute, from);
+  for (let i = 0; i < WAKE_REPEATS; i++) {
+    const d = new Date(first.getTime() + i * WAKE_EVERY_S * 1000);
+    await at(`wake-${i}`, d, i === 0 ? 'Wake up' : 'Alarm still ringing', 'Open Earlybird and scan your TV to stop the alarm.', 'wakeRing');
   }
+}
+
+// The alarm repeats daily: if nothing is pending (it rang, or it was proved), set up the next one.
+export async function ensureWake(hour: number, minute: number, provedToday: boolean) {
+  if (!native) return;
+  const all = await Notifications.getAllScheduledNotificationsAsync();
+  if (all.some((n) => n.identifier.startsWith('wake'))) return;
+  await scheduleWake(hour, minute, provedToday);
 }
 
 export async function cancelWake() {

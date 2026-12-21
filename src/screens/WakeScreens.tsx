@@ -3,7 +3,8 @@ import { ActivityIndicator, Animated, Easing, Image, LayoutChangeEvent, Pressabl
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import QRCode from 'react-native-qrcode-svg';
-import { addMinutes, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { TimeField } from '../components/TimePicker';
 import { colors, ND, type } from '../theme';
 import { Header, IconButton, Screen, Spacer } from '../components/Screen';
 import { Button } from '../components/Button';
@@ -146,6 +147,7 @@ function WakeSetupLive() {
     if (ok) await scheduleWake(wakeTime.h, wakeTime.m);
     setBusy(false);
     if (!ok) return setError('Allow notifications in Settings so the alarm can ring.');
+    update({ wakeArmedAt: Date.now() });
     setDraftKind('wake');
     replace('missionSet');
   };
@@ -185,13 +187,7 @@ function WakeSetupLive() {
             </View>
             <View style={st.timeRow}>
               <Text style={[type.label, { color: colors.ink }]}>Alarm</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <MiniStep label="−" a11y="Earlier" onPress={() => update({ wakeTime: addMinutes(wakeTime, -5) })} />
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.ink, minWidth: 82, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
-                  {fmtClock(wakeTime)} {meridiem(wakeTime)}
-                </Text>
-                <MiniStep label="+" a11y="Later" onPress={() => update({ wakeTime: addMinutes(wakeTime, 5) })} />
-              </View>
+              <TimeField label="Alarm" value={wakeTime} onChange={(c) => update({ wakeTime: c })} size={20} />
             </View>
             <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
               <Text style={{ fontSize: 14, color: colors.ink2 }}>
@@ -210,14 +206,6 @@ function WakeSetupLive() {
         />
       </View>
     </View>
-  );
-}
-
-function MiniStep({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} style={({ pressed }) => [st.miniStep, pressed && { backgroundColor: colors.soft }]}>
-      <Text style={{ fontSize: 20, fontWeight: '600', color: colors.ink }}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -585,7 +573,6 @@ const st = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
   },
-  miniStep: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E0E0E0', alignItems: 'center', justifyContent: 'center' },
   qrCard: { padding: 20, borderRadius: 24, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.cardLine },
   target: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.night2, borderRadius: 20, paddingVertical: 10, paddingLeft: 10, paddingRight: 14 },
   coupon: {

@@ -42,6 +42,7 @@ type Saved = {
   arriveBy: Clock;
   checkInRadius: number;
   wakeTime: Clock;
+  wakeArmedAt: number | null; // when the alarm was set; null = no alarm
   tvPhoto: string | null; // small base64 JPEG of the wake spot
   wakeCode: string; // printed QR backup
   day: string; // today's progress below resets when the date changes
@@ -93,6 +94,7 @@ const fresh = (demo: boolean): Saved => ({
   arriveBy: { h: 9, m: 30 },
   checkInRadius: 100,
   wakeTime: { h: 7, m: 0 },
+  wakeArmedAt: null,
   tvPhoto: null,
   wakeCode: randomCode(),
   day: today(),

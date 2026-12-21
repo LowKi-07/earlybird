@@ -25,8 +25,15 @@ npm start        # scan the QR code with Expo Go to try it on a phone (live mode
 2. **Start the server on the Mac and keep it awake:**
    ```bash
    git pull && npm install
+   npm install --no-save @expo/ngrok@^4.1.0   # tunnel tool; re-run after a later npm install
    caffeinate -dis &          # stops the Mac sleeping
-   npx expo start --tunnel    # --tunnel lets the phone reach the Mac over mobile data
+   npx expo start --tunnel ngrok   # lets the phone reach the Mac over mobile data
+   ```
+   Plain `--tunnel` needs an Expo account login (`npx expo login`); `--tunnel ngrok` doesn't.
+   If npm fails with "Invalid URL" or a cache permission error (a work `~/.npmrc`), add a project-only
+   `.npmrc` in this folder (it is git-ignored):
+   ```bash
+   printf "registry=https://registry.npmjs.org/\ncache=$HOME/.npm-earlybird\n" > .npmrc
    ```
 3. **On the iPhone** install Expo Go, scan the QR code with the camera, and allow location, camera,
    motion and notifications when asked.
@@ -38,7 +45,12 @@ npm start        # scan the QR code with Expo Go to try it on a phone (live mode
 What to expect in Expo Go:
 - Location and steps only update while Earlybird is open on screen. Open the app when you reach the office
   and it checks you in within a few seconds (inside the zone, GPS accurate to 50 m, two readings in a row).
-- The wake alarm is a series of notifications (every minute for 6 minutes), not a ringing alarm on a locked phone.
+- The wake alarm rings for real (looping alarm sound, even on silent, plus vibration and haptics) whenever
+  Earlybird is open: at the alarm time it jumps to the ringing screen from any page and keeps ringing until the
+  TV is scanned. In other apps or on the lock screen, Expo Go can only send notifications, so it sends one
+  every 20 seconds for 10 minutes; tapping one opens Earlybird, which then rings. Ringing over other apps like
+  the Clock alarm needs Apple's AlarmKit in an installed build (not possible in Expo Go).
+- Alarm and arrival times use the iOS time wheel (tap the time).
 - If iOS closes Expo Go, reopening it reloads the app from the Mac, so the Mac must stay on at home.
 - The TV photo is checked by Gemini (needs internet). Photos are sent to Google for that check only.
 

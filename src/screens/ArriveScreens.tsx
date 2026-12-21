@@ -3,6 +3,7 @@ import { Animated, Easing, LayoutChangeEvent, Linking, Pressable, StyleSheet, Te
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { addMinutes, Clock, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { TimeField } from '../components/TimePicker';
 import { colors, type } from '../theme';
 import { fmt } from '../data/mock';
 import { IconButton, Screen, Spacer } from '../components/Screen';
@@ -143,13 +144,7 @@ export function ArriveSetupScreen() {
             {live ? (
               <View style={[st.row, { borderBottomWidth: 1, borderBottomColor: '#E0E0E0' }]}>
                 <Text style={[type.label, { color: colors.ink }]}>Arrive by</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <MiniStep label="−" a11y="Earlier" onPress={() => update({ arriveBy: addMinutes(arriveBy, -5) })} />
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: colors.ink, minWidth: 70, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
-                    {fmtClock(arriveBy)} {meridiem(arriveBy)}
-                  </Text>
-                  <MiniStep label="+" a11y="Later" onPress={() => update({ arriveBy: addMinutes(arriveBy, 5) })} />
-                </View>
+                <TimeField label="Arrive by" value={arriveBy} onChange={(c) => update({ arriveBy: c })} />
               </View>
             ) : (
               <Row label="Arrive by" value="9:30 AM" strong />
@@ -177,14 +172,6 @@ export function ArriveSetupScreen() {
         </Screen>
       </View>
     </View>
-  );
-}
-
-function MiniStep({ label, a11y, onPress }: { label: string; a11y: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} style={({ pressed }) => [st.miniStep, pressed && { backgroundColor: colors.soft }]}>
-      <Text style={{ fontSize: 18, fontWeight: '600', color: colors.ink }}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -523,7 +510,6 @@ const st = StyleSheet.create({
     color: colors.ink,
   },
   findBtn: { height: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
-  miniStep: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E0E0E0', alignItems: 'center', justifyContent: 'center' },
   segment: { flexDirection: 'row', gap: 4, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardLine, borderRadius: 14, padding: 4 },
   segBtn: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   segText: { fontSize: 14, fontWeight: '600', color: colors.ink2 },

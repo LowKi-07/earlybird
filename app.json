@@ -41,7 +41,13 @@
           "motionPermission": "Earlybird counts your steps for Move missions."
         }
       ],
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

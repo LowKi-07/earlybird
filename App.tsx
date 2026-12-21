@@ -1,12 +1,13 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, AppState as RNAppState, Easing, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppStateProvider, RouteName, useApp } from './src/state/AppState';
 import { WEB_FRAME } from './src/components/useScreenWidth';
 import { colors, ND } from './src/theme';
 import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, RewardsScreen, TodayScreen } from './src/screens/HomeScreens';
 import { WakeFoundScreen, WakeHuntScreen, WakeQrScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
-import { onNotificationTap, setupNotifications } from './src/device/notify';
+import { ensureWake, onNotificationTap, setupNotifications } from './src/device/notify';
+import { alarmDue, useAlarmRinging } from './src/device/alarm';
 import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
 import {
   StepsActiveScreen,
@@ -45,14 +46,54 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
 // Screens with a dark background — the container matches so dark→dark transitions don't flash.
 const DARK: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan', 'arriveLate', 'stepsNudge', 'taskDue', 'taskProof'];
 
-// Minimal navigator: render the top route and fade/slide it in whenever it changes.
 setupNotifications();
 
+// Screens that belong to a ringing alarm; from anywhere else the alarm takes over the app.
+const WAKE_ROUTES: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan', 'wakeQr', 'wakeFound'];
+
+// The wake alarm: once its time comes, it opens the ringing screen from any page and rings with sound,
+// vibration and haptics until the TV is scanned. Also keeps tomorrow's alarm scheduled.
+function useWakeAlarm() {
+  const { ready, live, wakeArmedAt, wakeTime, proved, route, go } = useApp();
+  const [due, setDue] = useState(false);
+
+  useEffect(() => {
+    if (!ready || !live || !wakeArmedAt || proved.wake) {
+      setDue(false);
+      return;
+    }
+    const check = () => setDue(alarmDue(wakeTime, wakeArmedAt));
+    check();
+    const timer = setInterval(check, 2000);
+    const sub = RNAppState.addEventListener('change', (s) => s === 'active' && check());
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [ready, live, wakeArmedAt, wakeTime, proved.wake]);
+
+  useEffect(() => {
+    if (!ready || !live || !wakeArmedAt) return;
+    const sync = () => ensureWake(wakeTime.h, wakeTime.m, proved.wake).catch(() => {});
+    sync();
+    const sub = RNAppState.addEventListener('change', (s) => s === 'active' && sync());
+    return () => sub.remove();
+  }, [ready, live, wakeArmedAt, wakeTime, proved.wake]);
+
+  useEffect(() => {
+    if (due && !WAKE_ROUTES.includes(route)) go('wakeRing');
+  }, [due, route, go]);
+
+  useAlarmRinging(due);
+}
+
+// Minimal navigator: render the top route and fade/slide it in whenever it changes.
 function Navigator() {
   const { route, depth, ready, go } = useApp();
 
   // Tapping an alarm notification opens its mission screen.
   useEffect(() => (ready ? onNotificationTap(go) : undefined), [ready, go]);
+  useWakeAlarm();
   const anim = useRef(new Animated.Value(1)).current;
   const prevDepth = useRef(depth);
   const dir = useRef(1);

@@ -13,7 +13,7 @@ import { LivingRoom, TV_BOX, TvThumb } from '../components/Illustrations';
 import { AlarmClock, EarnedCard, MissionTag, Pop, RingingPill, Ring, StatTile, Stats } from '../components/UI';
 import { LiveCamera, LiveCameraHandle } from '../components/LiveCamera';
 import { dataUri, shrink } from '../device/photo';
-import { checkSameTv, hasGeminiKey } from '../device/gemini';
+import { checkSameTv, describeGeminiError, hasGeminiKey } from '../device/gemini';
 import { askNotifications, scheduleWake } from '../device/notify';
 import { useStepsSince } from '../device/steps';
 
@@ -465,12 +465,7 @@ function WakeScanLive() {
       if (res.same) return finish(b64);
       setCheck({ tone: 'no', title: "That doesn't look like your TV", detail: res.reason || 'Stand where you took the setup photo and try again.' });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '';
-      setCheck({
-        tone: 'no',
-        title: msg === 'NO_KEY' ? 'No Gemini key set' : "Couldn't check the photo",
-        detail: msg === 'NO_KEY' ? 'Scan your backup QR code to stop the alarm.' : 'Check your internet and try again, or scan your backup QR code.',
-      });
+      setCheck({ tone: 'no', ...describeGeminiError(e) });
     }
   };
 

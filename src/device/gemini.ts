@@ -34,7 +34,10 @@ export function describeGeminiError(e: unknown): { title: string; detail: string
     case 'no-key':
       return { title: 'No Gemini key set', detail: 'Add the key to .env on your Mac and restart Expo with --clear. Or scan your backup QR code.' };
     case 'offline':
-      return { title: 'No internet connection', detail: 'The phone could not reach Google. Check Wi-Fi or mobile data, or scan your backup QR code.' };
+      return {
+        title: e instanceof GeminiError && e.detail.startsWith('internet ok') ? "Can't reach Gemini" : 'No internet connection',
+        detail: `The phone could not reach Google's Gemini server. Tap the K button → Test Gemini to see why, or scan your backup QR code${extra}.`,
+      };
     case 'timeout':
       return { title: 'Gemini took too long', detail: 'Try again, or scan your backup QR code.' };
     case 'bad-key':
@@ -61,10 +64,49 @@ async function post(model: string, body: string): Promise<Response> {
       signal: ctrl.signal,
     });
   } catch (e) {
-    throw new GeminiError(ctrl.signal.aborted ? 'timeout' : 'offline', e instanceof Error ? e.message : '');
+    if (ctrl.signal.aborted) throw new GeminiError('timeout');
+    const why = e instanceof Error ? e.message : String(e);
+    // Tell "no internet at all" apart from "internet works but Google's API is blocked".
+    const internet = await reachable('https://www.google.com/generate_204');
+    throw new GeminiError('offline', `${internet ? 'internet ok, Gemini blocked' : 'no internet'}: ${why}`);
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function reachable(url: string): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    await fetch(url, { method: 'GET', signal: ctrl.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A quick check for the Progress screen: is there internet, can the phone reach Gemini, is the key accepted,
+// and which model answers. Sends only a one-word text prompt, no photos.
+export async function testGemini(): Promise<{ ok: boolean; message: string }> {
+  if (!KEY) return { ok: false, message: 'No key in the app. Add it to .env and restart Expo with --clear.' };
+  if (!(await reachable('https://www.google.com/generate_204'))) return { ok: false, message: 'No internet on the phone.' };
+  const body = JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word ok.' }] }] });
+  for (const model of MODELS) {
+    let res: Response;
+    try {
+      res = await post(model, body);
+    } catch (e) {
+      const d = e instanceof GeminiError ? e.detail || e.kind : String(e);
+      return { ok: false, message: `Internet works, but the phone can't reach Gemini (${d}). A VPN, ad blocker or work profile on the phone may be blocking generativelanguage.googleapis.com.` };
+    }
+    if (res.ok) return { ok: true, message: `Working. ${model} answered (key ending …${KEY.slice(-4)}).` };
+    const err = errorFor(res.status, await res.text().catch(() => ''));
+    if (err.kind === 'model') continue;
+    return { ok: false, message: `${describeGeminiError(err).title}: ${err.detail}` };
+  }
+  return { ok: false, message: `None of these models are available to your key: ${MODELS.join(', ')}.` };
 }
 
 function errorFor(status: number, text: string): GeminiError {

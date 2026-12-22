@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { addMinutes, CAN_GO_LIVE, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
 import { useTodaySteps } from '../device/steps';
-import { hasGeminiKey } from '../device/gemini';
+import { hasGeminiKey, testGemini } from '../device/gemini';
 import { colors, ND, type } from '../theme';
 import { fmt, KIND_INFO, MISSIONS, MissionKind, REWARDS, STEP_GOAL } from '../data/mock';
 import { Header, IconButton, Screen, Spacer } from '../components/Screen';
@@ -469,7 +469,8 @@ export function ProgressScreen() {
               <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
                 <Row label="Backup QR code" value="Show →" />
               </Pressable>
-              <Row label="TV check (Gemini)" value={hasGeminiKey() ? 'Key found' : 'No key · QR only'} last />
+              <Row label="TV check (Gemini)" value={hasGeminiKey() ? 'Key found' : 'No key · QR only'} last={!hasGeminiKey()} />
+              {hasGeminiKey() ? <GeminiTest /> : null}
             </>
           ) : null}
         </Card>
@@ -478,6 +479,28 @@ export function ProgressScreen() {
       <Spacer />
       <Button label={live ? 'Reset today' : 'Reset demo'} variant="ghost" onPress={resetPrototype} />
     </Screen>
+  );
+}
+
+// Runs a tiny Gemini request and shows exactly what happened, so a failing TV check can be diagnosed.
+function GeminiTest() {
+  const [state, setState] = useState<{ busy: boolean; ok?: boolean; message?: string }>({ busy: false });
+  const run = async () => {
+    if (state.busy) return;
+    setState({ busy: true });
+    const r = await testGemini().catch((e) => ({ ok: false, message: String(e) }));
+    setState({ busy: false, ...r });
+  };
+  return (
+    <Pressable onPress={run} accessibilityRole="button" style={{ paddingVertical: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={[type.label, { color: colors.ink }]}>Test Gemini</Text>
+        <Text style={[type.label, { fontWeight: '400', color: colors.wake }]}>{state.busy ? 'Testing…' : 'Run →'}</Text>
+      </View>
+      {state.message ? (
+        <Text style={[type.small, { marginTop: 6, color: state.ok ? colors.successDeep : '#C62828' }]}>{state.message}</Text>
+      ) : null}
+    </Pressable>
   );
 }
 

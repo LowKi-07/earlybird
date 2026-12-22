@@ -266,6 +266,7 @@ export function WakeRingScreen() {
       <TargetCard eyebrow="Go here" detail={live ? 'Your wake spot' : 'About 12 steps from bed'} />
       <Button label="I'm up, let's go" variant="inverse" onPress={() => replace('wakeHunt')} />
       <Text style={{ textAlign: 'center', fontSize: 14, color: colors.nightText4 }}>Snooze isn't available on missions</Text>
+      <EmergencyStop />
     </Screen>
   );
 }
@@ -481,8 +482,44 @@ function WakeScanLive() {
       <View style={[st.scanBottom, { bottom: Math.max(insets.bottom, 28) }]}>
         <ScanStatus {...check} />
         <Shutter onPress={snap} disabled={check.tone === 'busy'} label="Photograph the TV to stop the alarm" />
+        <EmergencyStop />
       </View>
     </View>
+  );
+}
+
+// Kill switch for when the TV check can't work (no internet, Gemini down, camera broken). Press and hold
+// for 2 seconds so it can't be tapped half-asleep. Stops today's alarm without points; tomorrow's stays set.
+const HOLD_MS = 2000;
+export function EmergencyStop() {
+  const { stopAlarm, live, goHome } = useApp();
+  const fill = useRef(new Animated.Value(0)).current;
+  const [holding, setHolding] = useState(false);
+  const start = () => {
+    setHolding(true);
+    Animated.timing(fill, { toValue: 1, duration: HOLD_MS, easing: Easing.linear, useNativeDriver: false }).start(({ finished }) => {
+      if (finished) {
+        fill.setValue(0);
+        setHolding(false);
+        if (live) stopAlarm();
+        else goHome();
+      }
+    });
+  };
+  const cancel = () => {
+    fill.stopAnimation();
+    Animated.timing(fill, { toValue: 0, duration: 200, useNativeDriver: false }).start();
+    setHolding(false);
+  };
+  return (
+    <Pressable onPressIn={start} onPressOut={cancel} accessibilityRole="button" accessibilityLabel="Emergency stop. Press and hold for 2 seconds to stop the alarm without points"
+      style={st.kill}>
+      <Animated.View style={[st.killFill, { width: fill.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />
+      <Icon name="close" size={14} strokeWidth={2.6} color={colors.nightText2} />
+      <Text style={{ fontSize: 13, fontWeight: '600', color: colors.nightText2 }}>
+        {holding ? 'Keep holding…' : 'Emergency stop · hold 2 s (no points)'}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -551,6 +588,8 @@ export function WakeFoundScreen() {
 }
 
 const st = StyleSheet.create({
+  kill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', overflow: 'hidden' },
+  killFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,69,58,0.45)' },
   recognised: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.wake, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 11 },
   recognisedText: { color: colors.white, fontSize: 12, fontWeight: '700' },
   camHeader: { position: 'absolute', left: 20, right: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

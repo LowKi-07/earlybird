@@ -83,6 +83,11 @@ export async function ensureWake(hour: number, minute: number, provedToday: bool
   await scheduleWake(hour, minute, provedToday);
 }
 
+// Kill switch: cancel every Earlybird alarm and reminder.
+export async function cancelAllAlarms() {
+  if (native) await Notifications.cancelAllScheduledNotificationsAsync();
+}
+
 export async function cancelWake() {
   if (native) await cancelPrefix('wake');
 }

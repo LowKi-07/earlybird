@@ -54,11 +54,12 @@ const WAKE_ROUTES: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan
 // The wake alarm: once its time comes, it opens the ringing screen from any page and rings with sound,
 // vibration and haptics until the TV is scanned. Also keeps tomorrow's alarm scheduled.
 function useWakeAlarm() {
-  const { ready, live, wakeArmedAt, wakeTime, proved, route, go } = useApp();
+  const { ready, live, wakeArmedAt, wakeTime, proved, route, go, wakeStoppedDay, day } = useApp();
+  const doneToday = proved.wake || wakeStoppedDay === day;
   const [due, setDue] = useState(false);
 
   useEffect(() => {
-    if (!ready || !live || !wakeArmedAt || proved.wake) {
+    if (!ready || !live || !wakeArmedAt || doneToday) {
       setDue(false);
       return;
     }
@@ -70,15 +71,15 @@ function useWakeAlarm() {
       clearInterval(timer);
       sub.remove();
     };
-  }, [ready, live, wakeArmedAt, wakeTime, proved.wake]);
+  }, [ready, live, wakeArmedAt, wakeTime, doneToday]);
 
   useEffect(() => {
     if (!ready || !live || !wakeArmedAt) return;
-    const sync = () => ensureWake(wakeTime.h, wakeTime.m, proved.wake).catch(() => {});
+    const sync = () => ensureWake(wakeTime.h, wakeTime.m, doneToday).catch(() => {});
     sync();
     const sub = RNAppState.addEventListener('change', (s) => s === 'active' && sync());
     return () => sub.remove();
-  }, [ready, live, wakeArmedAt, wakeTime, proved.wake]);
+  }, [ready, live, wakeArmedAt, wakeTime, doneToday]);
 
   useEffect(() => {
     if (due && !WAKE_ROUTES.includes(route)) go('wakeRing');

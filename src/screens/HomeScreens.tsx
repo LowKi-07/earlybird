@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { addMinutes, CAN_GO_LIVE, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
 import { useTodaySteps } from '../device/steps';
 import { hasGeminiKey, testGemini } from '../device/gemini';
@@ -393,7 +393,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
+  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -478,6 +478,18 @@ export function ProgressScreen() {
 
       <Spacer />
       <Button label={live ? 'Reset today' : 'Reset demo'} variant="ghost" onPress={resetPrototype} />
+      {live ? (
+        <Button
+          label="Reset app"
+          variant="ghost"
+          onPress={() =>
+            Alert.alert('Reset Earlybird?', 'This turns off every alarm and reminder and clears your TV photo, office, alarm time and points.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Reset', style: 'destructive', onPress: resetApp },
+            ])
+          }
+        />
+      ) : null}
     </Screen>
   );
 }

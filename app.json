@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Earlybird",
-    "slug": "Earlybird",
+    "slug": "earlybird",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -70,6 +70,13 @@
       "fallbackToCacheTimeout": 0,
       "requestHeaders": {
         "expo-channel-name": "production"
+      },
+      "url": "https://u.expo.dev/9ee443f1-2a43-48ae-8805-5a14dd8efbd0"
+    },
+    "owner": "low-kis-team",
+    "extra": {
+      "eas": {
+        "projectId": "9ee443f1-2a43-48ae-8805-5a14dd8efbd0"
       }
     }
   }

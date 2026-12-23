@@ -1,13 +1,18 @@
 {
   "expo": {
     "name": "Earlybird",
-    "slug": "Earlybird",
+    "slug": "earlybird",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.lowki07.earlybird",
+      "infoPlist": {
+        "NSAlarmKitUsageDescription": "Earlybird rings your wake-up alarm full screen, like the Clock app, until you finish your wake-up mission.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +30,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Earlybird checks your location to confirm you reached your Arrive destination."
+          "locationWhenInUsePermission": "Earlybird checks your location to confirm you reached your Arrive destination.",
+          "locationAlwaysAndWhenInUsePermission": "Earlybird checks you in at your Arrive spot even when the app is closed. It only watches that one place.",
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [
@@ -41,13 +48,36 @@
           "motionPermission": "Earlybird counts your steps for Move missions."
         }
       ],
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
       [
         "expo-audio",
         {
           "microphonePermission": false
         }
       ]
-    ]
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      },
+      "url": "https://u.expo.dev/9ee443f1-2a43-48ae-8805-5a14dd8efbd0"
+    },
+    "owner": "low-kis-team",
+    "extra": {
+      "eas": {
+        "projectId": "9ee443f1-2a43-48ae-8805-5a14dd8efbd0"
+      }
+    }
   }
 }

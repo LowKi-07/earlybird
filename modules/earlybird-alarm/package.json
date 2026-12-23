@@ -1,0 +1,7 @@
+{
+  "name": "earlybird-alarm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Earlybird's own bridge to Apple's AlarmKit (iOS 26+): full-screen alarms that ring over other apps and on the lock screen.",
+  "main": "src/index.ts"
+}

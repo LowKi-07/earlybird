@@ -10,12 +10,15 @@
     "expo": "~58.1.4",
     "expo-audio": "~58.0.12",
     "expo-camera": "~58.0.15",
+    "expo-constants": "~58.0.16",
     "expo-haptics": "~58.0.8",
     "expo-image-manipulator": "~58.0.16",
     "expo-location": "~58.0.24",
     "expo-notifications": "~58.1.12",
     "expo-sensors": "~58.0.5",
     "expo-status-bar": "~58.0.6",
+    "expo-task-manager": "~58.0.16",
+    "expo-updates": "~58.0.24",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -33,7 +36,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "preview:build": "node scripts/build-preview.mjs"
+    "preview:build": "node scripts/build-preview.mjs",
+    "iphone": "expo run:ios --device --configuration Release"
   },
   "private": true
 }

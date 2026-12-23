@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Easing, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addMinutes, CAN_GO_LIVE, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
 import { useTodaySteps } from '../device/steps';
-import { hasGeminiKey } from '../device/gemini';
+import { geminiKeyEnding, hasGeminiKey, setGeminiKey, testGemini } from '../device/gemini';
 import { colors, ND, type } from '../theme';
 import { fmt, KIND_INFO, MISSIONS, MissionKind, REWARDS, STEP_GOAL } from '../data/mock';
 import { Header, IconButton, Screen, Spacer } from '../components/Screen';
@@ -393,7 +393,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
+  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -469,7 +469,8 @@ export function ProgressScreen() {
               <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
                 <Row label="Backup QR code" value="Show →" />
               </Pressable>
-              <Row label="TV check (Gemini)" value={hasGeminiKey() ? 'Key found' : 'No key · QR only'} last />
+              <GeminiKeyRow />
+              <GeminiTest />
             </>
           ) : null}
         </Card>
@@ -477,7 +478,80 @@ export function ProgressScreen() {
 
       <Spacer />
       <Button label={live ? 'Reset today' : 'Reset demo'} variant="ghost" onPress={resetPrototype} />
+      {live ? (
+        <Button
+          label="Reset app"
+          variant="ghost"
+          onPress={() =>
+            Alert.alert('Reset Earlybird?', 'This turns off every alarm and reminder and clears your TV photo, office, alarm time and points.', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Reset', style: 'destructive', onPress: resetApp },
+            ])
+          }
+        />
+      ) : null}
     </Screen>
+  );
+}
+
+// Paste the Gemini key on the phone. It is saved on the phone only and never shown in full.
+function GeminiKeyRow() {
+  const [, bump] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const has = hasGeminiKey();
+  const saveKey = async () => {
+    await setGeminiKey(text);
+    setText('');
+    setEditing(false);
+    bump((n) => n + 1);
+  };
+  return (
+    <View style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.divider }}>
+      <Pressable onPress={() => setEditing((e) => !e)} accessibilityRole="button" style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={[type.label, { color: colors.ink }]}>Gemini key</Text>
+        <Text style={[type.label, { fontWeight: '400', color: colors.ink2 }]}>{has ? `…${geminiKeyEnding()} · Change` : 'Add →'}</Text>
+      </Pressable>
+      {editing ? (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder="Paste key from AI Studio"
+            placeholderTextColor={colors.ink3}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            style={{ flex: 1, fontSize: 16, borderWidth: 1, borderColor: colors.cardLine, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: colors.ink }}
+          />
+          <Pressable onPress={saveKey} disabled={!text.trim()} accessibilityRole="button" style={{ justifyContent: 'center', paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.ink, opacity: text.trim() ? 1 : 0.4 }}>
+            <Text style={{ color: colors.white, fontWeight: '700' }}>Save</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// Runs a tiny Gemini request and shows exactly what happened, so a failing TV check can be diagnosed.
+function GeminiTest() {
+  const [state, setState] = useState<{ busy: boolean; ok?: boolean; message?: string }>({ busy: false });
+  const run = async () => {
+    if (state.busy) return;
+    setState({ busy: true });
+    const r = await testGemini().catch((e) => ({ ok: false, message: String(e) }));
+    setState({ busy: false, ...r });
+  };
+  return (
+    <Pressable onPress={run} accessibilityRole="button" style={{ paddingVertical: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={[type.label, { color: colors.ink }]}>Test Gemini</Text>
+        <Text style={[type.label, { fontWeight: '400', color: colors.wake }]}>{state.busy ? 'Testing…' : 'Run →'}</Text>
+      </View>
+      {state.message ? (
+        <Text style={[type.small, { marginTop: 6, color: state.ok ? colors.successDeep : '#C62828' }]}>{state.message}</Text>
+      ) : null}
+    </Pressable>
   );
 }
 

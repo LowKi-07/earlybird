@@ -3,7 +3,8 @@ import { Platform } from 'react-native';
 import { MISSIONS, MissionKind, PERFECT_DAY_BONUS, START_POINTS, START_STEPS, STREAK_DAYS, streakBonus } from '../data/mock';
 import { load, save } from '../device/storage';
 import { Place } from '../device/geo';
-import { cancelArrive, cancelMove, cancelWake } from '../device/notify';
+import { stopOfficeWatch } from '../device/geofence';
+import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleWake } from '../device/notify';
 
 export type RouteName =
   | 'today'
@@ -43,6 +44,7 @@ type Saved = {
   checkInRadius: number;
   wakeTime: Clock;
   wakeArmedAt: number | null; // when the alarm was set; null = no alarm
+  wakeStoppedDay: string | null; // the day the alarm was stopped with the emergency stop (no points)
   tvPhoto: string | null; // small base64 JPEG of the wake spot
   wakeCode: string; // printed QR backup
   day: string; // today's progress below resets when the date changes
@@ -73,6 +75,8 @@ type AppState = Saved & {
   update: (patch: Partial<Saved>) => void;
   setDemo: (demo: boolean) => void;
   resetPrototype: () => void;
+  stopAlarm: () => void;
+  resetApp: () => void;
 };
 
 const Ctx = createContext<AppState | null>(null);
@@ -95,6 +99,7 @@ const fresh = (demo: boolean): Saved => ({
   checkInRadius: 100,
   wakeTime: { h: 7, m: 0 },
   wakeArmedAt: null,
+  wakeStoppedDay: null,
   tvPhoto: null,
   wakeCode: randomCode(),
   day: today(),
@@ -187,6 +192,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setStack(['today']);
   }, [saved.demo]);
 
+  // Emergency stop: silences today's alarm without points and keeps tomorrow's alarm set.
+  const stopAlarm = useCallback(() => {
+    setSaved((s) => {
+      cancelWake()
+        .then(() => (s.wakeArmedAt ? scheduleWake(s.wakeTime.h, s.wakeTime.m, true) : undefined))
+        .catch(() => {});
+      return { ...s, wakeStoppedDay: today() };
+    });
+    setStack(['today']);
+  }, []);
+
+  // Full reset: cancels every alarm and reminder and forgets the setup (TV photo, office, alarm time) and points.
+  const resetApp = useCallback(() => {
+    cancelAllAlarms().catch(() => {});
+    stopOfficeWatch().catch(() => {});
+    setSaved((s) => fresh(s.demo));
+    setSteps(saved.demo ? START_STEPS : 0);
+    setStack(['today']);
+  }, [saved.demo]);
+
   const value = useMemo<AppState>(
     () => ({
       ...saved,
@@ -208,8 +233,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       update,
       setDemo,
       resetPrototype,
+      stopAlarm,
+      resetApp,
     }),
-    [saved, ready, stack, go, replace, back, goHome, prove, steps, draftKind, redeem, update, setDemo, resetPrototype],
+    [saved, ready, stack, go, replace, back, goHome, prove, steps, draftKind, redeem, update, setDemo, resetPrototype, stopAlarm, resetApp],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

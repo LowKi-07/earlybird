@@ -7,7 +7,12 @@ No backend or auth yet. See README.md for the flows and the Expo Go test steps.
 
 **Secrets:** the Gemini key is read from `EXPO_PUBLIC_GEMINI_API_KEY` in `.env` (git-ignored). Never commit
 it, and never let it into the web preview: `preview:build` blanks it and fails if a Google key is found.
-Stay within what Expo Go supports (no custom native modules) until the owner has a paid Apple account.
+The app also has a real iPhone build (Xcode, free Apple ID; README "Install it as a real iPhone app"). It
+adds native parts Expo Go lacks: the AlarmKit bridge in `modules/earlybird-alarm` and background
+geofencing in `src/device/geofence.ts`. Code must keep working in Expo Go too (those modules are optional
+at runtime). Merges to `main` ship JavaScript over the air via `.github/workflows/ota-update.yml`; any
+native change (permissions, plugins, `modules/`) needs a new Xcode install, so raise `version` in
+`app.json` with it. No remote push: a free Apple account can't sign it.
 
 The owner often works from the Claude mobile app (cloud sessions), so they can't run a dev server or
 Expo Go against this machine. **After any visible change, rebuild and republish the phone preview.**

@@ -4,7 +4,26 @@
 // EXPO_PUBLIC_ values are bundled into the app, which is fine for testing on your own phone but not for a
 // public release: then the call should move to a small server that holds the key.
 
-const KEY = (process.env.EXPO_PUBLIC_GEMINI_API_KEY ?? '').trim();
+import { load, save } from './storage';
+
+// The key can also be pasted into the app (Progress → Gemini key), which keeps it on the phone only.
+// Updates sent over the air are built without any key, so a key that came from .env is copied to the
+// phone's storage on first launch and keeps working after an update.
+const ENV_KEY = (process.env.EXPO_PUBLIC_GEMINI_API_KEY ?? '').trim();
+const STORE_KEY = 'earlybird.geminiKey';
+let KEY = ENV_KEY;
+
+export async function initGeminiKey() {
+  const stored = ((await load<string>(STORE_KEY)) ?? '').trim();
+  if (stored) KEY = stored;
+  else if (ENV_KEY) await save(STORE_KEY, ENV_KEY);
+}
+
+export async function setGeminiKey(key: string) {
+  KEY = key.trim() || ENV_KEY;
+  await save(STORE_KEY, key.trim());
+}
+export const geminiKeyEnding = () => (KEY ? KEY.slice(-4) : '');
 // Google renames and retires models over time, so try a few: an explicit choice from .env first, then the
 // always-current "latest" alias, then fixed versions. Only a "model not found" answer moves to the next one.
 const MODELS = [process.env.EXPO_PUBLIC_GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(
@@ -32,7 +51,7 @@ export function describeGeminiError(e: unknown): { title: string; detail: string
   const extra = e instanceof GeminiError && e.detail ? ` (${e.detail})` : e instanceof Error ? ` (${e.message})` : '';
   switch (kind) {
     case 'no-key':
-      return { title: 'No Gemini key set', detail: 'Add the key to .env on your Mac and restart Expo with --clear. Or scan your backup QR code.' };
+      return { title: 'No Gemini key set', detail: 'Paste your key under K → Gemini key. Or scan your backup QR code.' };
     case 'offline':
       return {
         title: e instanceof GeminiError && e.detail.startsWith('internet ok') ? "Can't reach Gemini" : 'No internet connection',
@@ -41,7 +60,7 @@ export function describeGeminiError(e: unknown): { title: string; detail: string
     case 'timeout':
       return { title: 'Gemini took too long', detail: 'Try again, or scan your backup QR code.' };
     case 'bad-key':
-      return { title: 'Gemini key not accepted', detail: `Check the key in .env matches AI Studio, then restart Expo with --clear${extra}.` };
+      return { title: 'Gemini key not accepted', detail: `Check the key under K → Gemini key matches AI Studio${extra}.` };
     case 'quota':
       return { title: 'Gemini limit reached', detail: `Wait a minute and try again, or check usage in AI Studio${extra}.` };
     case 'model':
@@ -90,7 +109,7 @@ async function reachable(url: string): Promise<boolean> {
 // A quick check for the Progress screen: is there internet, can the phone reach Gemini, is the key accepted,
 // and which model answers. Sends only a one-word text prompt, no photos.
 export async function testGemini(): Promise<{ ok: boolean; message: string }> {
-  if (!KEY) return { ok: false, message: 'No key in the app. Add it to .env and restart Expo with --clear.' };
+  if (!KEY) return { ok: false, message: 'No key in the app. Paste it under K → Gemini key.' };
   if (!(await reachable('https://www.google.com/generate_204'))) return { ok: false, message: 'No internet on the phone.' };
   const body = JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word ok.' }] }] });
   for (const model of MODELS) {

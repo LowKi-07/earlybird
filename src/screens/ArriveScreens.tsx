@@ -11,6 +11,7 @@ import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { MAP, MAP_FULL, Region, StreetMap } from '../components/Illustrations';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
+import { startOfficeWatch } from '../device/geofence';
 import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, watchFixes } from '../device/geo';
 import { askNotifications, scheduleArriveDeadline } from '../device/notify';
 
@@ -88,6 +89,8 @@ export function ArriveSetupScreen() {
       if (!office) return setMsg('Save your office first.');
       setBusy(true);
       if (await askNotifications()) await scheduleArriveDeadline(arriveBy.h, arriveBy.m, office.label);
+      // In the real iPhone app this also checks you in with Earlybird closed (asks for "Always" location).
+      await startOfficeWatch(office, checkInRadius);
       setBusy(false);
     }
     setDraftKind('arrive');

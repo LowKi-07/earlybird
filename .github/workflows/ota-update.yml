@@ -1,0 +1,44 @@
+# Sends an over-the-air update to the installed iPhone app whenever main changes.
+# It only ships JavaScript (screens, text, logic). Native changes (new permissions, new native modules,
+# AlarmKit changes) need a new install from Xcode: bump "version" in app.json when you make one, so old
+# installs never receive code they can't run.
+#
+# Needs one repository secret, EXPO_TOKEN (an access token from expo.dev → Account settings → Access tokens).
+# Without it this workflow does nothing. No Gemini key is used here: the key lives on the phone only.
+name: OTA update
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - name: Skip when no Expo token is set
+        if: env.EXPO_TOKEN == ''
+        run: echo "EXPO_TOKEN is not set, so no update was sent."
+      - uses: actions/checkout@v4
+        if: env.EXPO_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.EXPO_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        if: env.EXPO_TOKEN != ''
+        run: npm ci
+      - name: Type-check
+        if: env.EXPO_TOKEN != ''
+        run: npx tsc --noEmit
+      - name: Publish update
+        if: env.EXPO_TOKEN != ''
+        env:
+          MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}
+        run: npx --yes eas-cli@28.5.0 update --channel production --platform ios --non-interactive --message "$MESSAGE"

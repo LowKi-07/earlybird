@@ -54,6 +54,48 @@ What to expect in Expo Go:
 - If iOS closes Expo Go, reopening it reloads the app from the Mac, so the Mac must stay on at home.
 - The TV photo is checked by Gemini (needs internet). Photos are sent to Google for that check only.
 
+## Install it as a real iPhone app (free, Xcode)
+
+This puts Earlybird on the iPhone as its own app, with its own icon, that works without the Mac or Expo
+Go. Only this build has the full-screen alarm (Apple's AlarmKit, iOS 26 or later) and the office check-in
+with the app closed. It is free with an Apple ID; the catch is that a free install stops opening after
+7 days, and you renew it by running the install again (about 2 minutes, your data is kept).
+
+**Once, in a browser (any device)**
+
+1. Sign up at expo.dev (free), create a project called `earlybird`, and copy its **Project ID**. Send the
+   ID to Claude (it isn't secret); it goes into `app.json` so the app knows where to get updates.
+2. On expo.dev: Account settings → Access tokens → create a token. On GitHub: this repository →
+   Settings → Secrets and variables → Actions → New repository secret, name `EXPO_TOKEN`, paste the token.
+   Never paste the token into a chat.
+
+**Once, on the Mac (about 30–60 minutes, most of it downloading Xcode)**
+
+1. Install **Xcode** from the Mac App Store, open it once, and let it install the iOS components.
+2. Xcode → Settings → Accounts → **+** → Apple ID, and sign in.
+3. Plug the iPhone in with a cable and tap **Trust**. On the iPhone: Settings → Privacy & Security →
+   **Developer Mode** → on (the phone restarts).
+4. In Terminal:
+   ```bash
+   cd ~/earlybird
+   git checkout main && git pull
+   npm install
+   npm run iphone
+   ```
+   Pick your iPhone and your **Personal Team** when asked. If it offers to install CocoaPods, say yes.
+   The first build takes 5–15 minutes.
+5. On the iPhone: Settings → General → VPN & Device Management → your Apple ID → **Trust**.
+6. Open Earlybird and allow alarms, notifications, camera, motion and location (**Always**, for the
+   office check-in). Check the Gemini key under **K** (it is copied from `.env` on first launch, or paste it there).
+
+**Every 7 days:** plug the iPhone in and run `npm run iphone` again.
+
+**Updates without the Mac:** when a pull request is merged into `main`, the GitHub workflow
+`.github/workflows/ota-update.yml` sends the new screens and logic to the installed app. Open Earlybird,
+close it, and open it again to get the update. Changes to native parts (permissions, `modules/`,
+AlarmKit) can't be sent this way: they need `npm run iphone` again, and the `version` in `app.json` is
+raised so older installs don't receive code they can't run.
+
 ## Working from Claude on mobile (cloud sessions)
 
 Open Claude → Code → pick the `LowKi-07/earlybird` repo and describe the change. Dependencies install

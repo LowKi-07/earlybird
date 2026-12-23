@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { MISSIONS, MissionKind, PERFECT_DAY_BONUS, START_POINTS, START_STEPS, STREAK_DAYS, streakBonus } from '../data/mock';
 import { load, save } from '../device/storage';
 import { Place } from '../device/geo';
+import { stopOfficeWatch } from '../device/geofence';
 import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleWake } from '../device/notify';
 
 export type RouteName =
@@ -205,6 +206,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Full reset: cancels every alarm and reminder and forgets the setup (TV photo, office, alarm time) and points.
   const resetApp = useCallback(() => {
     cancelAllAlarms().catch(() => {});
+    stopOfficeWatch().catch(() => {});
     setSaved((s) => fresh(s.demo));
     setSteps(saved.demo ? START_STEPS : 0);
     setStack(['today']);

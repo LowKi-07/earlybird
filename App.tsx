@@ -6,7 +6,9 @@ import { WEB_FRAME } from './src/components/useScreenWidth';
 import { colors, ND } from './src/theme';
 import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, RewardsScreen, TodayScreen } from './src/screens/HomeScreens';
 import { WakeFoundScreen, WakeHuntScreen, WakeQrScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
-import { ensureWake, onNotificationTap, setupNotifications } from './src/device/notify';
+import { todaysArrival } from './src/device/geofence';
+import { initGeminiKey } from './src/device/gemini';
+import { ensureWake, onNotificationTap, setupNotifications, quietRingingAlarm } from './src/device/notify';
 import { alarmDue, useAlarmRinging } from './src/device/alarm';
 import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
 import {
@@ -85,7 +87,36 @@ function useWakeAlarm() {
     if (due && !WAKE_ROUTES.includes(route)) go('wakeRing');
   }, [due, route, go]);
 
+  // While Earlybird rings in the foreground, silence the system (AlarmKit) alarm that is ringing too,
+  // so there is one sound; the follow-up alarms stay set until the mission is done.
+  useEffect(() => {
+    if (!due) return;
+    quietRingingAlarm().catch(() => {});
+    const t = setInterval(() => quietRingingAlarm().catch(() => {}), 5000);
+    return () => clearInterval(t);
+  }, [due]);
+
   useAlarmRinging(due);
+}
+
+// Office check-in done in the background (geofence, real iPhone app only): count it when Earlybird opens.
+function useBackgroundArrival() {
+  const { ready, live, proved, prove, arriveBy, office } = useApp();
+  useEffect(() => {
+    if (!ready || !live || !office || proved.arrive) return;
+    const check = async () => {
+      const a = await todaysArrival();
+      if (!a) return;
+      const deadline = new Date(a.at);
+      deadline.setHours(arriveBy.h, arriveBy.m, 0, 0);
+      const lateMin = (a.at - deadline.getTime()) / 60000;
+      const factor = lateMin <= 0 ? 1 : lateMin <= 15 ? 0.5 : 0;
+      prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${Math.round(-lateMin)} min early` : `${Math.round(lateMin)} min late` } });
+    };
+    check().catch(() => {});
+    const sub = RNAppState.addEventListener('change', (s) => s === 'active' && check().catch(() => {}));
+    return () => sub.remove();
+  }, [ready, live, office, proved.arrive, prove, arriveBy]);
 }
 
 // Minimal navigator: render the top route and fade/slide it in whenever it changes.
@@ -95,6 +126,7 @@ function Navigator() {
   // Tapping an alarm notification opens its mission screen.
   useEffect(() => (ready ? onNotificationTap(go) : undefined), [ready, go]);
   useWakeAlarm();
+  useBackgroundArrival();
   const anim = useRef(new Animated.Value(1)).current;
   const prevDepth = useRef(depth);
   const dir = useRef(1);
@@ -137,6 +169,8 @@ function DeviceFrame({ children }: { children: React.ReactNode }) {
     </View>
   );
 }
+
+initGeminiKey().catch(() => {});
 
 export default function App() {
   return (

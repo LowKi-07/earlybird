@@ -26,7 +26,15 @@ export async function setGeminiKey(key: string) {
 export const geminiKeyEnding = () => (KEY ? KEY.slice(-4) : '');
 // Google renames and retires models over time, so try a few: an explicit choice from .env first, then the
 // always-current "latest" alias, then fixed versions. Only a "model not found" answer moves to the next one.
-const MODELS = [process.env.EXPO_PUBLIC_GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(
+// Tried in order. When one is busy (503) or out of free quota (429), the next one usually isn't.
+const MODELS = [
+  process.env.EXPO_PUBLIC_GEMINI_MODEL,
+  'gemini-flash-latest',
+  'gemini-2.5-flash',
+  'gemini-flash-lite-latest',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+].filter(
   (m, i, all): m is string => !!m && all.indexOf(m) === i,
 );
 const TIMEOUT_MS = 20000;
@@ -36,7 +44,7 @@ export const hasGeminiKey = () => KEY.length > 0;
 export type TvCheck = { same: boolean; confidence: number; reason: string };
 
 // Why a check failed, in words the user can act on.
-export type GeminiErrorKind = 'no-key' | 'offline' | 'timeout' | 'bad-key' | 'quota' | 'model' | 'server' | 'bad-answer';
+export type GeminiErrorKind = 'no-key' | 'offline' | 'timeout' | 'bad-key' | 'quota' | 'busy' | 'model' | 'server' | 'bad-answer';
 export class GeminiError extends Error {
   constructor(
     public kind: GeminiErrorKind,
@@ -63,6 +71,8 @@ export function describeGeminiError(e: unknown): { title: string; detail: string
       return { title: 'Gemini key not accepted', detail: `Check the key under K → Gemini key matches AI Studio${extra}.` };
     case 'quota':
       return { title: 'Gemini limit reached', detail: `Wait a minute and try again, or check usage in AI Studio${extra}.` };
+    case 'busy':
+      return { title: 'Gemini is busy right now', detail: `Google's servers are overloaded. Try again in a minute, or scan your backup QR code${extra}.` };
     case 'model':
       return { title: 'Gemini model not available', detail: `Set EXPO_PUBLIC_GEMINI_MODEL in .env to a model AI Studio lists${extra}.` };
     case 'bad-answer':
@@ -108,24 +118,49 @@ async function reachable(url: string): Promise<boolean> {
 
 // A quick check for the Progress screen: is there internet, can the phone reach Gemini, is the key accepted,
 // and which model answers. Sends only a one-word text prompt, no photos.
+// Sends the request to each model in turn until one answers. Busy or rate-limited models are skipped; if every
+// model was busy, waits a moment and tries the whole list once more.
+async function firstAnswer(body: string): Promise<{ model: string; res: Response }> {
+  let last: GeminiError | null = null;
+  for (let round = 0; round < 2; round++) {
+    if (round > 0) {
+      if (last?.kind !== 'busy') break;
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    let sawBusy = false;
+    for (const model of MODELS) {
+      const res = await post(model, body);
+      if (res.ok) return { model, res };
+      const err = errorFor(res.status, await res.text().catch(() => ''));
+      if (err.kind === 'model') continue;
+      if (err.kind === 'busy' || err.kind === 'quota') {
+        if (err.kind === 'busy') sawBusy = true;
+        last = err;
+        continue;
+      }
+      throw err;
+    }
+    if (sawBusy) last = last?.kind === 'busy' ? last : new GeminiError('busy', last?.detail);
+  }
+  throw last ?? new GeminiError('model');
+}
+
 export async function testGemini(): Promise<{ ok: boolean; message: string }> {
   if (!KEY) return { ok: false, message: 'No key in the app. Paste it under K → Gemini key.' };
   if (!(await reachable('https://www.google.com/generate_204'))) return { ok: false, message: 'No internet on the phone.' };
   const body = JSON.stringify({ contents: [{ parts: [{ text: 'Reply with the word ok.' }] }] });
-  for (const model of MODELS) {
-    let res: Response;
-    try {
-      res = await post(model, body);
-    } catch (e) {
-      const d = e instanceof GeminiError ? e.detail || e.kind : String(e);
-      return { ok: false, message: `Internet works, but the phone can't reach Gemini (${d}). A VPN, ad blocker or work profile on the phone may be blocking generativelanguage.googleapis.com.` };
+  try {
+    const { model } = await firstAnswer(body);
+    return { ok: true, message: `Working. ${model} answered (key ending …${KEY.slice(-4)}).` };
+  } catch (e) {
+    if (e instanceof GeminiError && (e.kind === 'offline' || e.kind === 'timeout')) {
+      return { ok: false, message: `Internet works, but the phone can't reach Gemini (${e.detail || e.kind}). A VPN, ad blocker or work profile on the phone may be blocking generativelanguage.googleapis.com.` };
     }
-    if (res.ok) return { ok: true, message: `Working. ${model} answered (key ending …${KEY.slice(-4)}).` };
-    const err = errorFor(res.status, await res.text().catch(() => ''));
-    if (err.kind === 'model') continue;
-    return { ok: false, message: `${describeGeminiError(err).title}: ${err.detail}` };
+    if (e instanceof GeminiError && e.kind === 'model') {
+      return { ok: false, message: `None of these models are available to your key: ${MODELS.join(', ')}.` };
+    }
+    return { ok: false, message: `${describeGeminiError(e).title}: ${e instanceof GeminiError ? e.detail : String(e)}` };
   }
-  return { ok: false, message: `None of these models are available to your key: ${MODELS.join(', ')}.` };
 }
 
 function errorFor(status: number, text: string): GeminiError {
@@ -135,6 +170,7 @@ function errorFor(status: number, text: string): GeminiError {
   } catch {}
   const detail = `${status}: ${message}`;
   if (status === 404) return new GeminiError('model', detail);
+  if (status === 500 || status === 503 || status === 504) return new GeminiError('busy', detail);
   if (status === 429) return new GeminiError('quota', detail);
   if (status === 401 || status === 403 || /API key/i.test(text)) return new GeminiError('bad-key', detail);
   return new GeminiError('server', detail);
@@ -173,14 +209,8 @@ export async function checkSameTv(referenceB64: string, newB64: string): Promise
     },
   });
 
-  let last: GeminiError | null = null;
-  for (const model of MODELS) {
-    const res = await post(model, body);
-    if (!res.ok) {
-      last = errorFor(res.status, await res.text().catch(() => ''));
-      if (last.kind === 'model') continue;
-      throw last;
-    }
+  {
+    const { res } = await firstAnswer(body);
     const json = await res.json().catch(() => null);
     const text: string | undefined = json?.candidates?.[0]?.content?.parts?.find((p: { text?: string }) => p.text)?.text;
     if (!text) throw new GeminiError('bad-answer', json?.promptFeedback?.blockReason ?? 'empty');
@@ -191,5 +221,4 @@ export async function checkSameTv(referenceB64: string, newB64: string): Promise
       throw new GeminiError('bad-answer', text.slice(0, 80));
     }
   }
-  throw last ?? new GeminiError('model');
 }

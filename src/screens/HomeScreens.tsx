@@ -393,7 +393,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
+  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto, wakeArmedAt, stopAlarm } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -463,6 +463,19 @@ export function ProgressScreen() {
               <Pressable onPress={() => go('wakeSetup')} accessibilityRole="button">
                 <Row label="Wake-up" value={tvPhoto ? `${fmtClock(wakeTime)} ${meridiem(wakeTime)} · TV saved` : 'Set up →'} />
               </Pressable>
+              {wakeArmedAt ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert('Stop the alarm for today?', 'It stops ringing now, without points, and rings again tomorrow.', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Stop alarm', style: 'destructive', onPress: stopAlarm },
+                    ])
+                  }
+                  accessibilityRole="button"
+                >
+                  <Row label="Stop alarm" value="For today →" />
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => go('arriveSetup')} accessibilityRole="button">
                 <Row label="Office" value={office ? office.label : 'Set up →'} />
               </Pressable>

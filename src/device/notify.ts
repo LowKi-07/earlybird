@@ -91,6 +91,15 @@ export async function quietRingingAlarm() {
   await save(ALARMKIT_KEY, list.filter((a) => a.at > now));
 }
 
+// When the latest system alarm went off, if one did in the last hour (and Earlybird hasn't silenced it yet).
+export async function firedKitAlarmAt(): Promise<number | null> {
+  if (!native) return null;
+  const list = (await load<KitAlarm[]>(ALARMKIT_KEY)) ?? [];
+  const now = Date.now();
+  const fired = list.filter((a) => a.at <= now && now - a.at < 60 * 60000).map((a) => a.at);
+  return fired.length ? Math.max(...fired) : null;
+}
+
 export const usesAlarmKit = alarmKitAvailable;
 
 export async function scheduleWake(hour: number, minute: number, skipToday = false) {

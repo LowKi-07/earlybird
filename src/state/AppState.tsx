@@ -45,6 +45,7 @@ type Saved = {
   wakeTime: Clock;
   wakeArmedAt: number | null; // when the alarm was set; null = no alarm
   wakeStoppedDay: string | null; // the day the alarm was stopped with the emergency stop (no points)
+  wakeStoppedAt: number | null; // when it was last stopped that way; an alarm that rang after this still needs proving
   tvPhoto: string | null; // small base64 JPEG of the wake spot
   wakeCode: string; // printed QR backup
   day: string; // today's progress below resets when the date changes
@@ -100,6 +101,7 @@ const fresh = (demo: boolean): Saved => ({
   wakeTime: { h: 7, m: 0 },
   wakeArmedAt: null,
   wakeStoppedDay: null,
+  wakeStoppedAt: null,
   tvPhoto: null,
   wakeCode: randomCode(),
   day: today(),
@@ -157,8 +159,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const others = MISSIONS.filter((m) => m.id !== id).every((m) => s.proved[m.id]);
       const streak = streakBonus(base);
       if (s.proved[id]) {
-        if (s.lastEarned[id]) return s;
-        return { ...s, lastEarned: { ...s.lastEarned, [id]: { base, streak, perfect: 0, total: base + streak } } };
+        // Already proved today (e.g. a second test alarm): no new points, but record when, so that alarm counts as done.
+        const proofs = { ...s.proofs, [id]: { ...s.proofs[id], at: Date.now(), ...opts.proof } };
+        if (s.lastEarned[id]) return { ...s, proofs };
+        return { ...s, proofs, lastEarned: { ...s.lastEarned, [id]: { base, streak, perfect: 0, total: base + streak } } };
       }
       const perfect = others && factor > 0 ? PERFECT_DAY_BONUS : 0;
       const earned: Earned = { base, streak, perfect, total: base + streak + perfect, factor };
@@ -198,7 +202,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       cancelWake()
         .then(() => (s.wakeArmedAt ? scheduleWake(s.wakeTime.h, s.wakeTime.m, true) : undefined))
         .catch(() => {});
-      return { ...s, wakeStoppedDay: today() };
+      return { ...s, wakeStoppedDay: today(), wakeStoppedAt: Date.now() };
     });
     setStack(['today']);
   }, []);

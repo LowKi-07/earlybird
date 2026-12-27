@@ -15,7 +15,7 @@ export const KIND_ICON: Record<MissionKind, IconName> = { wake: 'alarm', arrive:
 // ───────────────────────── Today ─────────────────────────
 
 export function TodayScreen() {
-  const { go, points, proved, lastEarned, steps, setSteps, streak, live, wakeTime, arriveBy, office, tvPhoto, proofs, prove } = useApp();
+  const { go, points, proved, lastEarned, steps, setSteps, streak, live, wakeTime, arriveBy, office, tvPhoto, proofs, prove, targetPhrase, wakeArmedAt } = useApp();
   // Real step count since midnight while the app is open (Expo Go: foreground only).
   const stepStatus = useTodaySteps(live, setSteps);
   useEffect(() => {
@@ -27,7 +27,7 @@ export function TodayScreen() {
 
   const open = (id: MissionKind) => {
     const routes = {
-      wake: live && !tvPhoto ? 'wakeSetup' : proved.wake && live ? 'wakeFound' : 'wakeRing',
+      wake: live ? (proved.wake ? 'wakeFound' : 'wakeSetup') : 'wakeRing',
       arrive: proved.arrive ? 'arriveDone' : live && !office ? 'arriveSetup' : 'arriveActive',
       move: proved.move ? 'stepsDone' : 'stepsActive',
       do: proved.do ? 'taskDone' : 'taskDue',
@@ -48,7 +48,7 @@ export function TodayScreen() {
     : (Object.fromEntries(MISSIONS.map((m) => [m.id, m.title])) as Record<MissionKind, string>);
   const detail: Record<MissionKind, string> = live
     ? {
-        wake: proved.wake ? `Reached your TV · ${at('wake')}` : tvPhoto ? 'Walk to your TV to stop it' : 'Tap to take a photo of your TV',
+        wake: proved.wake ? `Found ${targetPhrase} · ${at('wake')}` : !tvPhoto ? 'Tap to set up' : wakeArmedAt ? `Scan ${targetPhrase} to stop it` : 'No alarm on · tap to add one',
         arrive: proved.arrive ? `Checked in · ${at('arrive')}` : office ? 'Open the app when you get there' : 'Tap to save your office',
         move: proved.move ? `${fmt(STEP_GOAL)} steps · ${at('move')}` : `${fmt(steps)} so far · by 9:00 PM`,
         do: proved.do ? `Proved · ${at('do')}` : 'By 6:00 PM · proof: photo',
@@ -289,13 +289,14 @@ function Escalation({ kind, label, time, strong }: { kind: 'ring' | 'grey' | 'bl
 // ───────────────────────── Mission set ─────────────────────────
 
 export function MissionSetScreen() {
-  const { goHome, draftKind, wakeTime, arriveBy, office, checkInRadius } = useApp();
+  const { goHome, draftKind, wakeTime, arriveBy, office, checkInRadius, alarms, targetPhrase, live } = useApp();
+  const onCount = alarms.filter((a) => a.on).length;
   const t = (c: { h: number; m: number }) => `${fmtClock(c)} ${meridiem(c)}`;
   const SUMMARY: Record<MissionKind, { title: string; sub: string; steps: [string, string][] }> = {
     wake: {
       title: `Up at ${t(wakeTime)}`,
-      sub: 'Every day · scan your TV to stop it',
-      steps: [[t(wakeTime), 'rings'], [t(addMinutes(wakeTime, 2)), 'again'], [t(addMinutes(wakeTime, 5)), 'keeps going']],
+      sub: live && onCount > 1 ? `${onCount} alarms, every day · scan ${targetPhrase} to stop them` : `Every day · scan ${targetPhrase} to stop it`,
+      steps: [[t(wakeTime), 'rings'], [t(addMinutes(wakeTime, 3)), 'again'], [t(addMinutes(wakeTime, 6)), 'keeps going']],
     },
     arrive: {
       title: `${office?.label ?? 'Office'} by ${t(arriveBy)}`,
@@ -393,7 +394,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto } = useApp();
+  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto, wakeArmedAt, stopAlarm, alarms, targetName } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -461,8 +462,21 @@ export function ProgressScreen() {
           {live ? (
             <>
               <Pressable onPress={() => go('wakeSetup')} accessibilityRole="button">
-                <Row label="Wake-up" value={tvPhoto ? `${fmtClock(wakeTime)} ${meridiem(wakeTime)} · TV saved` : 'Set up →'} />
+                <Row label="Wake-up" value={tvPhoto ? `${alarms.filter((a) => a.on).length} on · ${targetName} →` : 'Set up →'} />
               </Pressable>
+              {wakeArmedAt ? (
+                <Pressable
+                  onPress={() =>
+                    Alert.alert('Stop the alarm for today?', 'It stops ringing now, without points, and rings again tomorrow.', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Stop alarm', style: 'destructive', onPress: stopAlarm },
+                    ])
+                  }
+                  accessibilityRole="button"
+                >
+                  <Row label="Stop alarm" value="For today →" />
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => go('arriveSetup')} accessibilityRole="button">
                 <Row label="Office" value={office ? office.label : 'Set up →'} />
               </Pressable>
@@ -483,7 +497,7 @@ export function ProgressScreen() {
           label="Reset app"
           variant="ghost"
           onPress={() =>
-            Alert.alert('Reset Earlybird?', 'This turns off every alarm and reminder and clears your TV photo, office, alarm time and points.', [
+            Alert.alert('Reset Earlybird?', 'This turns off every alarm and reminder and clears your alarms, scan photo, office and points.', [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Reset', style: 'destructive', onPress: resetApp },
             ])

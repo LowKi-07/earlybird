@@ -5,13 +5,13 @@ import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import type { Clock } from '../state/AppState';
 
 const native = Platform.OS !== 'web';
-const ALARM_WINDOW_MIN = 60; // keeps ringing in the app for up to an hour after the alarm time
+export const ALARM_WINDOW_MIN = 60; // keeps ringing in the app for up to an hour after the alarm time
 
 let player: AudioPlayer | null = null;
 
 // While `active`, ring like an alarm: a looping beep at full volume (even with the silent switch on),
 // continuous vibration and a strong haptic every second. Expo Go can only do this while Earlybird is open;
-// in other apps the repeating notifications take over (see scheduleWake).
+// in other apps the repeating notifications take over (see scheduleAlarms).
 export function useAlarmRinging(active: boolean) {
   useEffect(() => {
     if (!native || !active) return;
@@ -34,7 +34,7 @@ export function useAlarmRinging(active: boolean) {
 }
 
 // The latest time the alarm clock showed `wake` (today, or yesterday if it's still earlier today).
-function lastOccurrence(wake: Clock, now = new Date()) {
+export function lastOccurrence(wake: Clock, now = new Date()) {
   const d = new Date(now);
   d.setHours(wake.h, wake.m, 0, 0);
   if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 1);

@@ -1,21 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Image, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, Image, LayoutChangeEvent, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import QRCode from 'react-native-qrcode-svg';
-import { fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
-import { TimeField } from '../components/TimePicker';
+import { Clock, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { defaultName, newAlarmId, SCAN_KINDS, ScanKind, ScanTarget, targetPhrase, targetTitle, WakeAlarm } from '../data/wake';
+import { TimePickerSheet } from '../components/TimePicker';
 import { colors, ND, type } from '../theme';
 import { Header, IconButton, Screen, Spacer } from '../components/Screen';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { LivingRoom, TV_BOX, TvThumb } from '../components/Illustrations';
-import { AlarmClock, EarnedCard, MissionTag, Pop, RingingPill, Ring, StatTile, Stats } from '../components/UI';
+import { AlarmClock, Card, EarnedCard, Eyebrow, MissionTag, Pop, RingingPill, Ring, StatTile, Stats } from '../components/UI';
 import { LiveCamera, LiveCameraHandle } from '../components/LiveCamera';
 import { dataUri, shrink } from '../device/photo';
 import { checkSameTv, describeGeminiError, hasGeminiKey } from '../device/gemini';
-import { askNotifications, scheduleWake } from '../device/notify';
+import { askNotifications, scheduleAlarms } from '../device/notify';
 import { useStepsSince } from '../device/steps';
+import { lastOccurrence } from '../device/alarm';
 
 const ROUTE_STEPS = 12;
 const qrValue = (code: string) => `earlybird:wake:${code}`;
@@ -118,92 +120,190 @@ function WakeSetupDemo() {
   );
 }
 
+// Wake-up setup: the list of alarms (each with an on/off switch, deletable) and what you scan to stop them.
 function WakeSetupLive() {
-  const { back, go, replace, tvPhoto, wakeTime, update, setDraftKind } = useApp();
-  const insets = useSafeAreaInsets();
-  const cam = useRef<LiveCameraHandle>(null);
-  const [retake, setRetake] = useState(!tvPhoto);
+  const { back, replace, alarms, target, update, setDraftKind, go } = useApp();
+  const [kind, setKind] = useState<ScanKind>(target?.kind ?? 'tv');
+  const [name, setName] = useState(target?.name ?? 'TV');
+  const [photo, setPhoto] = useState<string | null>(target?.photo ?? null);
+  const [shooting, setShooting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const ask = SCAN_KINDS.find((k) => k.kind === kind)!.askName;
+  const draft: ScanTarget = { kind, name: name.trim() || defaultName(kind), photo };
 
+  // Alarm changes take effect at once.
+  const saveAlarms = async (list: WakeAlarm[]) => {
+    update({ alarms: list });
+    if (list.some((a) => a.on) && !(await askNotifications())) setError('Allow notifications in Settings so the alarm can ring.');
+    await scheduleAlarms(list, targetPhrase(target ?? draft)).catch(() => {});
+  };
+  const addAlarm = (c: Clock) => {
+    setAdding(false);
+    const same = alarms.find((a) => a.h === c.h && a.m === c.m);
+    if (same) return saveAlarms(alarms.map((a) => (a.id === same.id ? { ...a, on: true, armedAt: Date.now() } : a)));
+    const list = [...alarms, { id: newAlarmId(), h: c.h, m: c.m, on: true, armedAt: Date.now() }].sort((a, b) => a.h * 60 + a.m - (b.h * 60 + b.m));
+    saveAlarms(list);
+  };
+  const toggle = (id: string, on: boolean) => saveAlarms(alarms.map((a) => (a.id === id ? { ...a, on, armedAt: on ? Date.now() : a.armedAt } : a)));
+  const remove = (a: WakeAlarm) =>
+    Alert.alert(`Delete the ${fmtClock(a)} ${meridiem(a)} alarm?`, 'It won’t ring again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => saveAlarms(alarms.filter((x) => x.id !== a.id)) },
+    ]);
+
+  const pick = (k: ScanKind) => {
+    if (k === kind) return;
+    setKind(k);
+    setName(defaultName(k));
+    setPhoto(k === target?.kind ? target.photo : null); // a new kind of thing needs a new photo
+    setError('');
+  };
+
+  const done = async () => {
+    setError('');
+    if ((kind === 'pet' || kind === 'other') && !name.trim()) return setError(kind === 'pet' ? 'Give your pet’s name.' : 'Give it a name, like “coffee machine”.');
+    if (!photo) return setError(`Take a photo of ${targetPhrase(draft)} first.`);
+    setBusy(true);
+    update({ target: draft });
+    await scheduleAlarms(alarms, targetPhrase(draft)).catch(() => {});
+    setBusy(false);
+    if (alarms.some((a) => a.on)) {
+      setDraftKind('wake');
+      replace('missionSet');
+    } else back();
+  };
+
+  if (shooting) return <TargetCamera phrase={targetPhrase(draft)} onCancel={() => setShooting(false)} onPhoto={(p) => (setPhoto(p), setShooting(false))} />;
+
+  return (
+    <Screen gap={18}>
+      <Header title="Wake-up" dot={colors.wake} onBack={back} />
+
+      <View style={{ gap: 10 }}>
+        <Eyebrow>Alarms</Eyebrow>
+        <Card style={{ paddingVertical: 4 }}>
+          {alarms.length ? (
+            alarms.map((a, i) => (
+              <View key={a.id} style={[st.alarmRow, i < alarms.length - 1 && st.alarmDivider]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[st.alarmTime, !a.on && { color: colors.ink3 }]}>
+                    {fmtClock(a)} <Text style={{ fontSize: 18 }}>{meridiem(a)}</Text>
+                  </Text>
+                  <Text style={{ fontSize: 13, color: colors.ink2 }}>{a.on ? 'Every day' : 'Off'}</Text>
+                </View>
+                <Pressable onPress={() => remove(a)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Delete ${fmtClock(a)} ${meridiem(a)} alarm`} style={st.trash}>
+                  <Icon name="trash" size={20} color={colors.ink2} />
+                </Pressable>
+                <Switch
+                  value={a.on}
+                  onValueChange={(on) => toggle(a.id, on)}
+                  trackColor={{ true: colors.wake, false: colors.soft }}
+                  accessibilityLabel={`${fmtClock(a)} ${meridiem(a)} alarm`}
+                />
+              </View>
+            ))
+          ) : (
+            <Text style={{ fontSize: 15, color: colors.ink2, paddingVertical: 14 }}>No alarms yet.</Text>
+          )}
+        </Card>
+        <Button label="Add alarm" icon="plus" variant="ghost" onPress={() => setAdding(true)} />
+        <TimePickerSheet visible={adding} title="New alarm" value={{ h: 7, m: 0 }} onCancel={() => setAdding(false)} onDone={addAlarm} />
+      </View>
+
+      <View style={{ gap: 10 }}>
+        <Eyebrow>To stop it, scan</Eyebrow>
+        <View style={st.pills}>
+          {SCAN_KINDS.map((k) => (
+            <Pressable
+              key={k.kind}
+              onPress={() => pick(k.kind)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: kind === k.kind }}
+              style={[st.pill, kind === k.kind && st.pillOn]}
+            >
+              <Text style={[st.pillText, kind === k.kind && { color: colors.white }]}>{k.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {ask ? (
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder={ask}
+            placeholderTextColor={colors.ink3}
+            autoCapitalize={kind === 'pet' ? 'words' : 'sentences'}
+            returnKeyType="done"
+            style={st.nameInput}
+            accessibilityLabel={ask}
+          />
+        ) : null}
+        <Card style={{ padding: 12, gap: 12 }}>
+          {photo ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Image source={{ uri: dataUri(photo) }} style={st.thumb} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[type.label, { color: colors.ink }]}>{targetTitle(draft)}</Text>
+                <Text style={{ fontSize: 13, color: colors.ink2 }}>Photo saved</Text>
+              </View>
+              <Pressable onPress={() => setShooting(true)} hitSlop={8} accessibilityRole="button">
+                <Text style={{ fontSize: 14, fontWeight: '700', color: colors.ink }}>Retake</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Button label={`Take a photo of ${targetPhrase(draft)}`} icon="scan" variant="ghost" onPress={() => setShooting(true)} />
+          )}
+          <Text style={{ fontSize: 13, lineHeight: 19, color: colors.ink2 }}>
+            {kind === 'pet'
+              ? 'Each morning, find your pet and photograph them. Gemini checks it’s the same animal.'
+              : 'Stand where you’ll be in the morning. The alarm stops when you photograph it again and Gemini confirms it’s the same one.'}
+          </Text>
+        </Card>
+        <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
+          <Text style={{ fontSize: 14, color: colors.ink2 }}>
+            No internet in the morning? <Text style={{ fontWeight: '700', color: colors.ink, textDecorationLine: 'underline' }}>Print a backup QR code</Text>
+          </Text>
+        </Pressable>
+      </View>
+
+      <Spacer />
+      {error ? <Text style={{ fontSize: 14, color: colors.ink, fontWeight: '600' }}>{error}</Text> : null}
+      <Button label={busy ? 'One moment…' : 'Done'} disabled={busy} onPress={done} />
+    </Screen>
+  );
+}
+
+// Full-screen camera for the setup photo of the target.
+function TargetCamera({ phrase, onCancel, onPhoto }: { phrase: string; onCancel: () => void; onPhoto: (b64: string) => void }) {
+  const insets = useSafeAreaInsets();
+  const cam = useRef<LiveCameraHandle>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const snap = async () => {
     setBusy(true);
     setError('');
     try {
       const uri = await cam.current?.takePhoto();
       if (!uri) throw new Error('No photo');
-      update({ tvPhoto: await shrink(uri) });
-      setRetake(false);
+      onPhoto(await shrink(uri));
     } catch {
       setError('Could not take the photo. Try again.');
-    } finally {
       setBusy(false);
     }
   };
-
-  const setAlarm = async () => {
-    setBusy(true);
-    const ok = await askNotifications();
-    if (ok) await scheduleWake(wakeTime.h, wakeTime.m);
-    setBusy(false);
-    if (!ok) return setError('Allow notifications in Settings so the alarm can ring.');
-    update({ wakeArmedAt: Date.now() });
-    setDraftKind('wake');
-    replace('missionSet');
-  };
-
-  const shooting = retake || !tvPhoto;
-
   return (
     <View style={{ flex: 1, backgroundColor: '#0D0D0D' }}>
       <StatusBar style="light" />
-      {shooting ? <LiveCamera ref={cam} style={StyleSheet.absoluteFill} /> : <Image source={{ uri: dataUri(tvPhoto!) }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-
+      <LiveCamera ref={cam} style={StyleSheet.absoluteFill} />
       <View style={[st.camHeader, { top: Math.max(insets.top, 20) }]}>
-        <IconButton icon="close" onPress={back} dark label="Close" size={44} />
-        <View style={st.glassPill}>
-          <Text style={{ color: colors.white, fontSize: 13, fontWeight: '700' }}>Step {shooting ? 1 : 2} of 2</Text>
-        </View>
+        <IconButton icon="close" onPress={onCancel} dark label="Cancel" size={44} />
       </View>
-
-      <View style={[st.sheet, { paddingBottom: Math.max(insets.bottom, 24) }]}>
-        <View style={{ gap: 6 }}>
-          <Text style={[type.eyebrow, { color: colors.wakeText }]}>Your wake spot</Text>
-          <Text style={[type.title, { color: colors.ink }]}>{shooting ? 'Photograph your TV' : 'Make your TV the finish line'}</Text>
-          <Text style={[type.label, { fontWeight: '400', lineHeight: 22, color: colors.ink2 }]}>
-            {shooting
-              ? 'Stand where you’ll scan it each morning and fit the whole TV in view.'
-              : 'Each morning the alarm only stops when you photograph this TV again. Gemini checks it’s the same one.'}
-          </Text>
+      <View style={[st.scanBottom, { bottom: Math.max(insets.bottom, 28) }]}>
+        <View style={st.glassPill}>
+          <Text style={{ color: colors.white, fontSize: 14, fontWeight: '700' }}>{error || `Fit ${phrase} in view`}</Text>
         </View>
-        {shooting ? null : (
-          <View style={{ gap: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Checkpoint done label="Photo of your TV saved" />
-              <Spacer />
-              <Pressable onPress={() => setRetake(true)} accessibilityRole="button" hitSlop={8}>
-                <Text style={{ fontSize: 14, fontWeight: '600', color: colors.ink2 }}>Retake</Text>
-              </Pressable>
-            </View>
-            <View style={st.timeRow}>
-              <Text style={[type.label, { color: colors.ink }]}>Alarm</Text>
-              <TimeField label="Alarm" value={wakeTime} onChange={(c) => update({ wakeTime: c })} size={20} />
-            </View>
-            <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
-              <Text style={{ fontSize: 14, color: colors.ink2 }}>
-                No internet in the morning? <Text style={{ fontWeight: '700', color: colors.ink, textDecorationLine: 'underline' }}>Print a backup QR code</Text>
-              </Text>
-            </Pressable>
-          </View>
-        )}
-        {error ? <Text style={{ fontSize: 14, color: colors.ink, fontWeight: '600' }}>{error}</Text> : null}
-        <Button
-          label={busy ? 'One moment…' : shooting ? 'Take photo' : `Set alarm for ${fmtClock(wakeTime)} ${meridiem(wakeTime)}`}
-          icon={shooting ? 'scan' : undefined}
-          disabled={busy}
-          onPress={shooting ? snap : setAlarm}
-          style={{ marginTop: 4 }}
-        />
+        <Shutter onPress={snap} disabled={busy} label={`Photograph ${phrase}`} />
       </View>
     </View>
   );
@@ -254,14 +354,19 @@ export function WakeQrScreen() {
 // ───────────────────────── Ringing ─────────────────────────
 
 export function WakeRingScreen() {
-  const { replace, wakeTime, live } = useApp();
+  const { replace, wakeTime, live, alarms, targetPhrase } = useApp();
+  // Show the alarm that is ringing: the one that went off most recently.
+  const ringing = live ? [...alarms].filter((a) => a.on).sort((a, b) => lastOccurrence(b) - lastOccurrence(a))[0] : undefined;
+  const shown = ringing ? { h: ringing.h, m: ringing.m } : wakeTime;
   return (
     <Screen dark gap={16}>
       <MissionTag label="Wake-up mission" color={colors.wakeLine} text={colors.wakeSoft} />
-      <AlarmClock time={fmtClock(wakeTime)} meridiem={meridiem(wakeTime)} outer="#2A2966" inner="#4A48B0" icon={<Icon name="alarm" size={30} color={colors.wakeLine} />} />
+      <AlarmClock time={fmtClock(shown)} meridiem={meridiem(shown)} outer="#2A2966" inner="#4A48B0" icon={<Icon name="alarm" size={30} color={colors.wakeLine} />} />
       <View style={{ gap: 10 }}>
         <Text style={[type.display, { color: colors.white }]}>Good morning.</Text>
-        <Text style={{ fontSize: 18, lineHeight: 26, color: colors.nightText2 }}>Walk to your TV and scan it. That's the only way to stop the alarm.</Text>
+        <Text style={{ fontSize: 18, lineHeight: 26, color: colors.nightText2 }}>
+          {live ? `Find ${targetPhrase} and scan it.` : 'Walk to your TV and scan it.'} That's the only way to stop the alarm.
+        </Text>
       </View>
       <TargetCard eyebrow="Go here" detail={live ? 'Your wake spot' : 'About 12 steps from bed'} />
       <Button label="I'm up, let's go" variant="inverse" onPress={() => replace('wakeHunt')} />
@@ -272,12 +377,13 @@ export function WakeRingScreen() {
 }
 
 function TargetCard({ eyebrow, detail }: { eyebrow: string; detail: string }) {
+  const { live, targetName } = useApp();
   return (
     <View style={st.target}>
       <SpotThumb />
       <View style={{ flex: 1, gap: 3 }}>
         <Text style={[type.eyebrow, { letterSpacing: 1.4, color: colors.wakeSoft }]}>{eyebrow}</Text>
-        <Text style={[type.heading, { color: colors.white }]}>Living room TV</Text>
+        <Text style={[type.heading, { color: colors.white }]}>{live ? targetName : 'Living room TV'}</Text>
         <Text style={[type.small, { color: colors.nightText3 }]}>{detail}</Text>
       </View>
     </View>
@@ -287,7 +393,7 @@ function TargetCard({ eyebrow, detail }: { eyebrow: string; detail: string }) {
 // ───────────────────────── Walk to the TV ─────────────────────────
 
 export function WakeHuntScreen() {
-  const { replace, live } = useApp();
+  const { replace, live, targetPhrase } = useApp();
   const [left, setLeft] = useState(ROUTE_STEPS);
   const walked = useStepsSince(live);
   const [now, setNow] = useState(Date.now());
@@ -312,11 +418,11 @@ export function WakeHuntScreen() {
             <Text style={{ fontSize: 15, color: colors.nightText3 }}>{walked === 1 ? 'step walked' : 'steps walked'}</Text>
           </Ring>
           <Text style={{ fontSize: 16, lineHeight: 23, color: colors.nightText2, textAlign: 'center', maxWidth: 290 }}>
-            Out of bed and over to your TV. Scan it when you can see it.
+            Out of bed. Find {targetPhrase} and scan it when you can see it.
           </Text>
         </View>
         <TargetCard eyebrow="Your target" detail="Scan it when you can see it" />
-        <Button label="Scan the TV" icon="scan" variant="inverse" onPress={() => replace('wakeScan')} />
+        <Button label={`Scan ${targetPhrase}`} icon="scan" variant="inverse" onPress={() => replace('wakeScan')} />
       </Screen>
     );
   }
@@ -426,7 +532,7 @@ function WakeScanDemo() {
 type Check = { tone: 'idle' | 'busy' | 'ok' | 'no'; title: string; detail: string };
 
 function WakeScanLive() {
-  const { replace, prove, tvPhoto, wakeCode } = useApp();
+  const { replace, prove, tvPhoto, wakeCode, target, targetPhrase } = useApp();
   const insets = useSafeAreaInsets();
   const cam = useRef<LiveCameraHandle>(null);
   const done = useRef(false);
@@ -434,7 +540,7 @@ function WakeScanLive() {
   const [now, setNow] = useState(Date.now());
   const [check, setCheck] = useState<Check>({
     tone: 'idle',
-    title: 'Point your camera at the TV',
+    title: `Point your camera at ${targetPhrase}`,
     detail: hasGeminiKey() ? 'Then tap the shutter. Or scan your backup QR code.' : 'No Gemini key set, so scan your backup QR code.',
   });
 
@@ -462,9 +568,9 @@ function WakeScanLive() {
       const uri = await cam.current?.takePhoto();
       if (!uri) throw new Error('No photo');
       const b64 = await shrink(uri);
-      const res = await checkSameTv(tvPhoto, b64);
+      const res = await checkSameTv(tvPhoto, b64, target ?? undefined);
       if (res.same) return finish(b64);
-      setCheck({ tone: 'no', title: "That doesn't look like your TV", detail: res.reason || 'Stand where you took the setup photo and try again.' });
+      setCheck({ tone: 'no', title: `That doesn't look like ${targetPhrase}`, detail: res.reason || 'Stand where you took the setup photo and try again.' });
     } catch (e) {
       setCheck({ tone: 'no', ...describeGeminiError(e) });
     }
@@ -481,7 +587,7 @@ function WakeScanLive() {
       </View>
       <View style={[st.scanBottom, { bottom: Math.max(insets.bottom, 28) }]}>
         <ScanStatus {...check} />
-        <Shutter onPress={snap} disabled={check.tone === 'busy'} label="Photograph the TV to stop the alarm" />
+        <Shutter onPress={snap} disabled={check.tone === 'busy'} label={`Photograph ${targetPhrase} to stop the alarm`} />
         <EmergencyStop />
       </View>
     </View>
@@ -553,7 +659,7 @@ function Shutter({ onPress, disabled, label }: { onPress: () => void; disabled?:
 // ───────────────────────── Proved ─────────────────────────
 
 export function WakeFoundScreen() {
-  const { goHome, lastEarned, streak, live, proofs, tvPhoto } = useApp();
+  const { goHome, lastEarned, streak, live, proofs, tvPhoto, targetPhrase } = useApp();
   const earned = lastEarned.wake ?? { base: 20, streak: 4, perfect: 0, total: 24 };
   const proof = proofs.wake;
   const photo = live ? proof?.photo ?? tvPhoto : null;
@@ -574,7 +680,7 @@ export function WakeFoundScreen() {
           </View>
         </View>
         <Text style={[type.display, { color: colors.ink, textAlign: 'center' }]}>Alarm off.</Text>
-        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>You reached your TV at {at}</Text>
+        <Text style={{ fontSize: 16, color: colors.ink2, textAlign: 'center' }}>{live ? `You found ${targetPhrase} at ${at}` : `You reached your TV at ${at}`}</Text>
       </View>
       <EarnedCard earned={earned} what="waking up" title="Morning coupon collected" bg={colors.successDeep} fg={colors.white} />
       <Stats>
@@ -588,6 +694,16 @@ export function WakeFoundScreen() {
 }
 
 const st = StyleSheet.create({
+  alarmRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
+  alarmDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
+  alarmTime: { fontSize: 32, fontWeight: '800', letterSpacing: -1, color: colors.ink, fontVariant: ['tabular-nums'] },
+  trash: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pill: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardLine },
+  pillOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  pillText: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  nameInput: { fontSize: 16, color: colors.ink, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, borderWidth: 1, borderColor: colors.cardLine, backgroundColor: colors.white },
+  thumb: { width: 64, height: 64, borderRadius: 12, backgroundColor: colors.soft },
   kill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', overflow: 'hidden' },
   killFill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,69,58,0.45)' },
   recognised: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.wake, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 11 },

@@ -21,7 +21,8 @@ export type IconName =
   | 'sun'
   | 'directions'
   | 'walk'
-  | 'flame';
+  | 'flame'
+  | 'trash';
 
 type Props = { name: IconName; size?: number; color?: string; strokeWidth?: number };
 
@@ -69,6 +70,7 @@ const SHAPES: Record<IconName, (p: P) => React.ReactNode> = {
   ),
   plus: (p) => <Path d="M12 5v14M5 12h14" {...p} />,
   close: (p) => <Path d="M6 6l12 12M18 6 6 18" {...p} />,
+  trash: (p) => <Path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" {...p} />,
   back: (p) => <Path d="m15 18-6-6 6-6" {...p} />,
   forward: (p) => <Path d="m9 18 6-6-6-6" {...p} />,
   scan: (p) => <Path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" {...p} />,

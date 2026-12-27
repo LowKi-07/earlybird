@@ -11,7 +11,7 @@ let player: AudioPlayer | null = null;
 
 // While `active`, ring like an alarm: a looping beep at full volume (even with the silent switch on),
 // continuous vibration and a strong haptic every second. Expo Go can only do this while Earlybird is open;
-// in other apps the repeating notifications take over (see scheduleWake).
+// in other apps the repeating notifications take over (see scheduleAlarms).
 export function useAlarmRinging(active: boolean) {
   useEffect(() => {
     if (!native || !active) return;

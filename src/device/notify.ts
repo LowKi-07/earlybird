@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { uuid } from 'expo';
 import { alarmKitAvailable, cancelAlarm, requestAlarmKit, scheduleAlarm } from '../../modules/earlybird-alarm/src';
+import type { WakeAlarm } from '../data/wake';
 import { load, save } from './storage';
 
 // Local notifications stand in for alarms in Expo Go. Each carries the screen to open when tapped.
@@ -67,10 +68,9 @@ async function at(id: string, date: Date, title: string, body: string, route: No
 // - In the real iPhone app (built with Xcode, iOS 26+): AlarmKit system alarms, which ring full screen over
 //   other apps and on the lock screen like the Clock app. One at the wake time, then a follow-up every
 //   3 minutes for half an hour, so pressing Stop and going back to sleep doesn't work: only the mission
-//   (scan the TV) or the emergency stop cancels the rest.
+//   (scan the target) or the emergency stop cancels the rest.
 // - In Expo Go: a notification at the wake time, then one every 20 seconds for 10 minutes. Expo Go can't
 //   ring over other apps. Opening Earlybird rings for real either way.
-// `skipToday` starts from tomorrow.
 const ALARMKIT_KEY = 'earlybird.alarmkit';
 const ALARMKIT_FOLLOWUPS = 10;
 const ALARMKIT_EVERY_MIN = 3;
@@ -102,38 +102,60 @@ export async function firedKitAlarmAt(): Promise<number | null> {
 
 export const usesAlarmKit = alarmKitAvailable;
 
-export async function scheduleWake(hour: number, minute: number, skipToday = false) {
+// Schedules every alarm that is switched on, for its next two occurrences (so it still rings tomorrow even if
+// Earlybird isn't opened today). Each time is counted from now, so an alarm that already rang today, or was
+// proved, moves on to tomorrow. `phrase` names what to scan, e.g. "your TV" or "Bruno".
+export async function scheduleAlarms(alarms: WakeAlarm[], phrase: string) {
   if (!native) return;
   await cancelPrefix('wake');
   await cancelKit();
-  const from = new Date();
-  if (skipToday) from.setHours(23, 59, 59, 0);
-  const first = nextAt(hour, minute, from);
+  const on = alarms.filter((a) => a.on);
+  if (!on.length) return;
+  const times: Date[] = [];
+  for (const a of on) {
+    const first = nextAt(a.h, a.m);
+    times.push(first, new Date(first.getTime() + 24 * 3600000));
+  }
+  times.sort((x, y) => x.getTime() - y.getTime());
   if (alarmKitAvailable() && (await requestAlarmKit()) === 'authorized') {
     const list: KitAlarm[] = [];
-    for (let i = 0; i < ALARMKIT_FOLLOWUPS; i++) {
-      const at = new Date(first.getTime() + i * ALARMKIT_EVERY_MIN * 60000);
-      const id = uuid.v4();
-      if (await scheduleAlarm(id, at, i === 0 ? 'Wake up: find your TV' : 'Still ringing: scan your TV', 'Open Earlybird')) list.push({ id, at: at.getTime() });
+    for (const first of times) {
+      for (let i = 0; i < ALARMKIT_FOLLOWUPS; i++) {
+        const when = new Date(first.getTime() + i * ALARMKIT_EVERY_MIN * 60000);
+        const id = uuid.v4();
+        if (await scheduleAlarm(id, when, i === 0 ? `Wake up: find ${phrase}` : `Still ringing: scan ${phrase}`, 'Open Earlybird')) {
+          list.push({ id, at: when.getTime() });
+        }
+      }
     }
     await save(ALARMKIT_KEY, list);
     if (list.length) return;
   }
-  for (let i = 0; i < WAKE_REPEATS; i++) {
-    const d = new Date(first.getTime() + i * WAKE_EVERY_S * 1000);
-    await at(`wake-${i}`, d, i === 0 ? 'Wake up' : 'Alarm still ringing', 'Open Earlybird and scan your TV to stop the alarm.', 'wakeRing');
+  // iOS keeps at most 64 pending notifications, shared with the other reminders: split about 48 between the alarms.
+  const per = Math.max(6, Math.min(WAKE_REPEATS, Math.floor(48 / times.length)));
+  const every = Math.max(WAKE_EVERY_S, Math.round((WAKE_REPEATS * WAKE_EVERY_S) / per));
+  for (const [n, first] of times.entries()) {
+    for (let i = 0; i < per; i++) {
+      const d = new Date(first.getTime() + i * every * 1000);
+      await at(`wake-${n}-${i}`, d, i === 0 ? 'Wake up' : 'Alarm still ringing', `Open Earlybird and scan ${phrase} to stop the alarm.`, 'wakeRing');
+    }
   }
 }
 
-// The alarm repeats daily: if nothing is pending (it rang, or it was proved), set up the next one.
-export async function ensureWake(hour: number, minute: number, provedToday: boolean) {
-  if (!native) return;
+// The alarms repeat daily: if nothing is pending (they rang, or the mission was proved), set up the next ones.
+export async function ensureWake(alarms: WakeAlarm[], phrase: string) {
+  if (!native || !alarms.some((a) => a.on)) return;
   const kit = (await load<KitAlarm[]>(ALARMKIT_KEY)) ?? [];
   if (kit.some((a) => a.at > Date.now())) return;
   const all = await Notifications.getAllScheduledNotificationsAsync();
-  if (all.some((n) => n.identifier.startsWith('wake'))) return;
-  await scheduleWake(hour, minute, provedToday);
+  if (all.some((n) => n.identifier.startsWith('wake') && notificationDate(n) > Date.now())) return;
+  await scheduleAlarms(alarms, phrase);
 }
+
+const notificationDate = (n: Notifications.NotificationRequest) => {
+  const t = n.trigger as { value?: number; date?: number } | null;
+  return t?.value ?? t?.date ?? Infinity;
+};
 
 // Kill switch: cancel every Earlybird alarm and reminder.
 export async function cancelAllAlarms() {

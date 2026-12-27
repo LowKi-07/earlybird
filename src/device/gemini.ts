@@ -1,8 +1,10 @@
-// Ask Gemini whether the morning photo shows the same TV as the setup photo.
+// Ask Gemini whether the morning photo shows the same thing (TV, door, pet…) as the setup photo.
 //
 // The key comes from EXPO_PUBLIC_GEMINI_API_KEY in a local .env file (never committed; see .env.example).
 // EXPO_PUBLIC_ values are bundled into the app, which is fine for testing on your own phone but not for a
 // public release: then the call should move to a small server that holds the key.
+
+import type { ScanKind } from '../data/wake';
 
 import { load, save } from './storage';
 
@@ -176,13 +178,27 @@ function errorFor(status: number, text: string): GeminiError {
   return new GeminiError('server', detail);
 }
 
-const PROMPT = `You are the anti-cheat check for an alarm app. To stop the alarm, the user must walk to their TV and photograph it.
-Image 1 is the reference photo of the user's TV, taken during setup. Image 2 was just taken.
-Decide whether image 2 shows the SAME physical TV in the SAME room, seen from roughly the same place.
-Allow for different lighting, the TV being on or off, and a different angle or distance.
-Answer false if image 2 is a different TV or room, shows no TV, or looks like a photo of a screen or printout rather than the real room.`;
+// What Gemini is told to compare. A pet moves, so for a pet it checks the animal, not the spot.
+function promptFor(kind: ScanKind, name: string) {
+  const intro = `You are the anti-cheat check for an alarm app. To stop the alarm, the user must walk to something at home and photograph it.`;
+  const tail = `Answer false if image 2 looks like a photo of a screen or a printout rather than the real thing.`;
+  if (kind === 'pet') {
+    return `${intro}
+Image 1 is the reference photo of the user's pet${name ? ` (${name})` : ''}, taken during setup. Image 2 was just taken.
+Decide whether image 2 shows the SAME animal: same species, breed, colours and markings.
+The pet may be in a different pose, place or light, partly hidden, or seen from another angle. Answer false if no animal is visible or it is clearly a different animal.
+${tail}`;
+  }
+  const thing = kind === 'tv' ? 'TV' : name || kind;
+  return `${intro}
+Image 1 is the reference photo of the user's ${thing}, taken during setup. Image 2 was just taken.
+Decide whether image 2 shows the SAME physical ${thing} in the SAME place, seen from roughly the same spot.
+Allow for different lighting, things being on or off, open or closed, and a different angle or distance.
+Answer false if image 2 shows a different object or room, or the ${thing} is not visible.
+${tail}`;
+}
 
-export async function checkSameTv(referenceB64: string, newB64: string): Promise<TvCheck> {
+export async function checkSameTv(referenceB64: string, newB64: string, target: { kind: ScanKind; name: string } = { kind: 'tv', name: 'TV' }): Promise<TvCheck> {
   if (!KEY) throw new GeminiError('no-key');
   const body = JSON.stringify({
     contents: [
@@ -190,7 +206,7 @@ export async function checkSameTv(referenceB64: string, newB64: string): Promise
         parts: [
           { inline_data: { mime_type: 'image/jpeg', data: referenceB64 } },
           { inline_data: { mime_type: 'image/jpeg', data: newB64 } },
-          { text: PROMPT },
+          { text: promptFor(target.kind, target.name) },
         ],
       },
     ],

@@ -4,7 +4,8 @@ import { MISSIONS, MissionKind, PERFECT_DAY_BONUS, START_POINTS, START_STEPS, ST
 import { load, save } from '../device/storage';
 import { Place } from '../device/geo';
 import { stopOfficeWatch } from '../device/geofence';
-import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleWake } from '../device/notify';
+import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleAlarms } from '../device/notify';
+import { ScanTarget, targetPhrase, targetTitle, WakeAlarm } from '../data/wake';
 
 export type RouteName =
   | 'today'
@@ -42,8 +43,10 @@ type Saved = {
   office: Place | null;
   arriveBy: Clock;
   checkInRadius: number;
-  wakeTime: Clock;
-  wakeArmedAt: number | null; // when the alarm was set; null = no alarm
+  wakeTime: Clock; // older single-alarm setup; kept so saved data still loads (see alarms)
+  wakeArmedAt: number | null; // older single-alarm setup
+  alarms: WakeAlarm[]; // the wake-up alarms, each with its own on/off switch
+  target: ScanTarget | null; // what you scan at home to stop them (TV, door, pet…)
   wakeStoppedDay: string | null; // the day the alarm was stopped with the emergency stop (no points)
   wakeStoppedAt: number | null; // when it was last stopped that way; an alarm that rang after this still needs proving
   tvPhoto: string | null; // small base64 JPEG of the wake spot
@@ -57,6 +60,10 @@ type Saved = {
 };
 
 type AppState = Saved & {
+  // Derived from alarms/target so the screens can stay simple:
+  // wakeTime = the next alarm to ring, wakeArmedAt = set when any alarm is on, tvPhoto = the target's photo.
+  targetName: string; // "TV", "Bruno"
+  targetPhrase: string; // "your TV", "Bruno"
   ready: boolean;
   live: boolean; // real sensors in use
   route: RouteName;
@@ -100,6 +107,8 @@ const fresh = (demo: boolean): Saved => ({
   checkInRadius: 100,
   wakeTime: { h: 7, m: 0 },
   wakeArmedAt: null,
+  alarms: [],
+  target: null,
   wakeStoppedDay: null,
   wakeStoppedAt: null,
   tvPhoto: null,
@@ -126,6 +135,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     load<Saved>(KEY).then((s) => {
       if (s) {
         const merged = { ...fresh(s.demo), ...s };
+        // Saved before alarms became a list: turn the single alarm and TV photo into the new shape.
+        if (!s.alarms) merged.alarms = s.wakeArmedAt ? [{ id: 'first', h: s.wakeTime.h, m: s.wakeTime.m, on: true, armedAt: s.wakeArmedAt }] : [];
+        if (!s.target && s.tvPhoto) merged.target = { kind: 'tv', name: 'TV', photo: s.tvPhoto };
         if (merged.day !== today()) {
           Object.assign(merged, { day: today(), proved: startProved(merged.demo), lastEarned: {}, proofs: {} });
         }
@@ -200,7 +212,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const stopAlarm = useCallback(() => {
     setSaved((s) => {
       cancelWake()
-        .then(() => (s.wakeArmedAt ? scheduleWake(s.wakeTime.h, s.wakeTime.m, true) : undefined))
+        .then(() => scheduleAlarms(s.alarms, targetPhrase(s.target)))
         .catch(() => {});
       return { ...s, wakeStoppedDay: today(), wakeStoppedAt: Date.now() };
     });
@@ -219,6 +231,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppState>(
     () => ({
       ...saved,
+      ...derivedWake(saved),
       ready,
       live: CAN_GO_LIVE && !saved.demo,
       route: stack[stack.length - 1],
@@ -244,6 +257,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+// The next alarm to ring (or the first one), whether any is on, and the target's photo and name.
+function derivedWake(s: Saved) {
+  const on = s.alarms.filter((a) => a.on);
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const until = (a: WakeAlarm) => (a.h * 60 + a.m - mins + 1440) % 1440 || 1440;
+  const next = [...on].sort((a, b) => until(a) - until(b))[0] ?? s.alarms[0];
+  return {
+    wakeTime: next ? { h: next.h, m: next.m } : s.wakeTime,
+    wakeArmedAt: on.length ? Math.max(...on.map((a) => a.armedAt)) : null,
+    tvPhoto: s.target?.photo ?? null,
+    targetName: targetTitle(s.target),
+    targetPhrase: targetPhrase(s.target),
+  };
 }
 
 export function useApp() {

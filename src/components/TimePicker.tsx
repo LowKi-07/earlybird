@@ -42,7 +42,7 @@ export function TimeField({ label, value, onChange, size = 17 }: { label: string
   );
 }
 
-function TimePickerSheet({ visible, title, value, onCancel, onDone }: { visible: boolean; title: string; value: Clock; onCancel: () => void; onDone: (c: Clock) => void }) {
+export function TimePickerSheet({ visible, title, value, onCancel, onDone }: { visible: boolean; title: string; value: Clock; onCancel: () => void; onDone: (c: Clock) => void }) {
   const insets = useSafeAreaInsets();
   const [temp, setTemp] = useState(value);
   useEffect(() => {

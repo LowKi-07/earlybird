@@ -8,7 +8,7 @@ import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, Re
 import { WakeFoundScreen, WakeHuntScreen, WakeQrScreen, WakeRingScreen, WakeScanScreen, WakeSetupScreen } from './src/screens/WakeScreens';
 import { todaysArrival } from './src/device/geofence';
 import { initGeminiKey } from './src/device/gemini';
-import { ensureWake, firedKitAlarmAt, onNotificationTap, scheduleWake, setupNotifications, quietRingingAlarm } from './src/device/notify';
+import { ensureWake, firedKitAlarmAt, onNotificationTap, scheduleAlarms, setupNotifications, quietRingingAlarm } from './src/device/notify';
 import { alarmDue, lastOccurrence, useAlarmRinging } from './src/device/alarm';
 import { takeOpenedBy } from './modules/earlybird-alarm/src';
 import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
@@ -57,8 +57,7 @@ const WAKE_ROUTES: RouteName[] = ['wakeSetup', 'wakeRing', 'wakeHunt', 'wakeScan
 // The wake alarm: once its time comes, it opens the ringing screen from any page and rings with sound,
 // vibration and haptics until the TV is scanned. Also keeps tomorrow's alarm scheduled.
 function useWakeAlarm() {
-  const { ready, live, wakeArmedAt, wakeTime, proved, proofs, route, go, wakeStoppedDay, wakeStoppedAt, day } = useApp();
-  const doneToday = proved.wake || wakeStoppedDay === day;
+  const { ready, live, alarms, targetPhrase, proved, proofs, route, go, wakeStoppedAt } = useApp();
   // When the wake mission was last finished (proved or stopped). An alarm that rang after this still needs proving,
   // even if the mission was already done earlier today (a second alarm, or a test alarm).
   const lastDone = Math.max(proved.wake ? proofs.wake?.at ?? 0 : 0, wakeStoppedAt ?? 0);
@@ -73,7 +72,7 @@ function useWakeAlarm() {
     }
     let alive = true;
     const check = async () => {
-      const byClock = !!wakeArmedAt && alarmDue(wakeTime, wakeArmedAt) && lastOccurrence(wakeTime) > lastDone;
+      const byClock = alarms.some((a) => a.on && alarmDue(a, a.armedAt) && lastOccurrence(a) > lastDone);
       const kitAt = await firedKitAlarmAt().catch(() => null);
       const byKit = kitAt !== null && kitAt > lastDone;
       // Opened from the alarm's own buttons (system alarm, iPhone app only).
@@ -81,7 +80,7 @@ function useWakeAlarm() {
       if (kitAt !== null && kitAt <= lastDone) {
         // A system alarm for a mission that is already done: silence it and its follow-ups for today.
         await quietRingingAlarm().catch(() => {});
-        await scheduleWake(wakeTime.h, wakeTime.m, true).catch(() => {});
+        await scheduleAlarms(alarms, targetPhrase).catch(() => {});
       }
       if (byClock || byKit || byButton) ringing.current = true;
       if (alive) setDue(ringing.current);
@@ -94,15 +93,15 @@ function useWakeAlarm() {
       clearInterval(timer);
       sub.remove();
     };
-  }, [ready, live, wakeArmedAt, wakeTime, lastDone]);
+  }, [ready, live, alarms, targetPhrase, lastDone]);
 
   useEffect(() => {
-    if (!ready || !live || !wakeArmedAt) return;
-    const sync = () => ensureWake(wakeTime.h, wakeTime.m, doneToday).catch(() => {});
+    if (!ready || !live) return;
+    const sync = () => ensureWake(alarms, targetPhrase).catch(() => {});
     sync();
     const sub = RNAppState.addEventListener('change', (s) => s === 'active' && sync());
     return () => sub.remove();
-  }, [ready, live, wakeArmedAt, wakeTime, doneToday]);
+  }, [ready, live, alarms, targetPhrase, lastDone]);
 
   useEffect(() => {
     if (due && !WAKE_ROUTES.includes(route)) go('wakeRing');

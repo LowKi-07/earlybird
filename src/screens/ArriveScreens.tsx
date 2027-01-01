@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, LayoutChangeEvent, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Keyboard, LayoutChangeEvent, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { addMinutes, Clock, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
@@ -13,7 +13,8 @@ import { MAP, MAP_FULL, Region, StreetMap } from '../components/Illustrations';
 import { LiveMap } from '../components/LiveMap';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
 import { startOfficeWatch } from '../device/geofence';
-import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, watchFixes } from '../device/geo';
+import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, nameOfSpot, PlaceHit, searchPlaces, watchFixes } from '../device/geo';
+import * as Location from 'expo-location';
 import { askNotifications, scheduleArriveDeadline } from '../device/notify';
 
 const RADII = [50, 100, 200, 500];
@@ -45,6 +46,199 @@ const deadlineToday = (c: Clock) => {
 // ───────────────────────── Setup ─────────────────────────
 
 export function ArriveSetupScreen() {
+  const { live } = useApp();
+  return live ? <ArriveSetupLive /> : <ArriveSetupDemo />;
+}
+
+// Live set-up: the map fills most of the screen. Search or tap the map to place the office.
+function ArriveSetupLive() {
+  const { back, replace, checkInRadius, update, office, arriveBy, setDraftKind } = useApp();
+  const insets = useSafeAreaInsets();
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [you, setYou] = useState<{ lat: number; lng: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [sheetH, setSheetH] = useState(230);
+  const topPad = Math.max(insets.top, 12);
+
+  // Show where you are (and bias the search towards it).
+  useEffect(() => {
+    (async () => {
+      if (!(await askLocation())) return;
+      const last = await Location.getLastKnownPositionAsync().catch(() => null);
+      if (last) setYou({ lat: last.coords.latitude, lng: last.coords.longitude });
+    })();
+  }, []);
+
+  // Search as you type (after a short pause).
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    let gone = false;
+    const t = setTimeout(async () => {
+      const found = await searchPlaces(q, you ?? office).catch(() => []);
+      if (gone) return;
+      setHits(found);
+      setSearching(false);
+      setMsg(found.length ? '' : 'No places found. Try adding the area or city.');
+    }, 450);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [query]);
+
+  const choose = (h: PlaceHit) => {
+    update({ office: { lat: h.lat, lng: h.lng, label: h.label } });
+    setQuery('');
+    setHits([]);
+    setMsg('');
+    Keyboard.dismiss();
+  };
+
+  const pickOnMap = async (p: { lat: number; lng: number }) => {
+    Keyboard.dismiss();
+    setHits([]);
+    update({ office: { ...p, label: office?.label ?? 'Office' } });
+    const label = await nameOfSpot(p.lat, p.lng);
+    update({ office: { ...p, label } });
+  };
+
+  const useHere = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      if (!(await askLocation())) return setMsg('Allow location for Earlybird in Settings.');
+      const place = await currentPlace('Office');
+      setYou(place);
+      update({ office: { ...place, label: await nameOfSpot(place.lat, place.lng) } });
+    } catch {
+      setMsg("Couldn't get your location. Try again outside or near a window.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setMission = async () => {
+    if (!office) return setMsg('Search for your office or tap it on the map first.');
+    setBusy(true);
+    if (await askNotifications()) await scheduleArriveDeadline(arriveBy.h, arriveBy.m, office.label);
+    await startOfficeWatch(office, checkInRadius);
+    setBusy(false);
+    setDraftKind('arrive');
+    replace('missionSet');
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
+      <StatusBar style="dark" />
+      <LiveMap
+        place={office}
+        radius={checkInRadius}
+        you={you}
+        onPick={pickOnMap}
+        padding={{ top: topPad + 56, bottom: sheetH - 24 }}
+        style={StyleSheet.absoluteFill}
+      />
+
+      {/* Search bar over the map */}
+      <View style={{ position: 'absolute', left: 12, right: 12, top: topPad, gap: 8 }}>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back" hitSlop={6} style={({ pressed }) => [st.floatBtn, pressed && { opacity: 0.7 }]}>
+            <Icon name="back" size={18} strokeWidth={2.4} color={colors.ink} />
+          </Pressable>
+          <View style={st.searchBar}>
+            <Icon name="search" size={18} color={colors.ink2} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search office, place or address"
+              placeholderTextColor={colors.ink3}
+              returnKeyType="search"
+              autoCorrect={false}
+              style={{ flex: 1, fontSize: 16, color: colors.ink, height: 44 }}
+            />
+            {searching ? <ActivityIndicator size="small" color={colors.ink2} /> : null}
+            {query ? (
+              <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8}>
+                <Icon name="close" size={16} color={colors.ink2} />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+        {hits.length ? (
+          <View style={st.results}>
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 300 }}>
+              {hits.map((h, i) => (
+                <Pressable
+                  key={`${h.lat},${h.lng},${i}`}
+                  onPress={() => choose(h)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [st.resultRow, i > 0 && { borderTopWidth: 1, borderTopColor: colors.cardLine }, pressed && { backgroundColor: colors.card }]}
+                >
+                  <Icon name="pin" size={18} color={colors.arrive} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink }} numberOfLines={1}>
+                      {h.label}
+                    </Text>
+                    {h.sub ? (
+                      <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>
+                        {h.sub}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Bottom sheet: the place, time, zone and the button */}
+      <View style={[st.liveSheet, { paddingBottom: Math.max(insets.bottom, 16) }]} onLayout={(e) => setSheetH(e.nativeEvent.layout.height)}>
+        <Pressable onPress={useHere} disabled={busy} accessibilityRole="button" accessibilityLabel="Use my current location" style={({ pressed }) => [st.locateBtn, pressed && { opacity: 0.7 }]}>
+          {busy ? <ActivityIndicator size="small" color={colors.ink} /> : <Icon name="locate" size={20} color={colors.ink} />}
+        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={st.placeDot}>
+            <Icon name="pin" size={18} color={colors.white} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.ink }} numberOfLines={1}>
+              {office ? office.label : 'Pick your office'}
+            </Text>
+            <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>
+              {msg || (office ? 'Tap the map or drag the pin to adjust' : 'Search above, or tap it on the map')}
+            </Text>
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TimeField label="Arrive by" value={arriveBy} onChange={(c) => update({ arriveBy: c })} size={15} />
+          <View style={[st.segment, { flex: 1, padding: 3 }]}>
+            {RADII.map((m) => {
+              const on = m === checkInRadius;
+              return (
+                <Pressable key={m} onPress={() => update({ checkInRadius: m })} accessibilityRole="button" accessibilityLabel={`Check in within ${m} metres`} style={[st.segBtn, { height: 36 }, on && { backgroundColor: colors.ink }]}>
+                  <Text style={[st.segText, { fontSize: 13 }, on && { color: colors.white, fontWeight: '700' }]}>{m}m</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+        <Button label="Set mission · +30 pts" onPress={setMission} disabled={busy || !office} style={{ height: 52 }} />
+      </View>
+    </View>
+  );
+}
+
+function ArriveSetupDemo() {
   const { back, replace, checkInRadius, update, live, office, arriveBy, setDraftKind } = useApp();
   const insets = useSafeAreaInsets();
   const { size, onLayout, at, k } = useMapFrame(SETUP_REGION);
@@ -528,6 +722,13 @@ const st = StyleSheet.create({
     fontSize: 15,
     color: colors.ink,
   },
+  floatBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
+  searchBar: { flex: 1, height: 48, borderRadius: 24, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
+  results: { backgroundColor: colors.white, borderRadius: 18, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 14, shadowOffset: { width: 0, height: 4 } },
+  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  liveSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 18, paddingHorizontal: 18, gap: 12, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: -4 } },
+  locateBtn: { position: 'absolute', right: 16, top: -60, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
+  placeDot: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.arrive, alignItems: 'center', justifyContent: 'center' },
   findBtn: { height: 44, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
   segment: { flexDirection: 'row', gap: 4, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardLine, borderRadius: 14, padding: 4 },
   segBtn: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

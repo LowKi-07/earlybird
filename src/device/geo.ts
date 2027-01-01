@@ -29,6 +29,49 @@ export async function findAddress(address: string): Promise<Place | null> {
   return { lat: hits[0].latitude, lng: hits[0].longitude, label: address };
 }
 
+export type PlaceHit = Place & { sub: string };
+
+// Search places by name or address while typing. Uses Photon (free OpenStreetMap search, no key),
+// nudged towards `near`; falls back to the phone's own geocoder if Photon can't be reached.
+export async function searchPlaces(q: string, near?: { lat: number; lng: number } | null): Promise<PlaceHit[]> {
+  const query = q.trim();
+  if (query.length < 3) return [];
+  try {
+    const bias = near ? `&lat=${near.lat}&lon=${near.lng}` : '';
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6${bias}`, { signal: ctl.signal });
+    clearTimeout(t);
+    if (!res.ok) throw new Error(String(res.status));
+    const data = await res.json();
+    const hits: PlaceHit[] = (data.features ?? []).map((f: any) => {
+      const pr = f.properties ?? {};
+      const street = [pr.street, pr.housenumber].filter(Boolean).join(' ');
+      const label = pr.name || street || pr.city || query;
+      const sub = [pr.name ? street : '', pr.district || pr.locality, pr.city, pr.state, pr.country]
+        .filter((x: string | undefined, i: number, a: (string | undefined)[]) => x && x !== label && a.indexOf(x) === i)
+        .join(', ');
+      return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], label, sub };
+    });
+    if (hits.length) return hits;
+  } catch {
+    // fall through to the phone's geocoder
+  }
+  const found = await Location.geocodeAsync(query).catch(() => []);
+  return found.slice(0, 3).map((h) => ({ lat: h.latitude, lng: h.longitude, label: query, sub: 'Address match' }));
+}
+
+// A short name for a spot tapped on the map (the phone's own reverse geocoder; free on iOS).
+export async function nameOfSpot(lat: number, lng: number): Promise<string> {
+  try {
+    const [a] = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
+    if (a) return a.name || [a.street, a.streetNumber].filter(Boolean).join(' ') || a.district || a.city || 'Pinned spot';
+  } catch {
+    // ignore
+  }
+  return 'Pinned spot';
+}
+
 export type Fix = { lat: number; lng: number; accuracy: number; speed: number | null; at: number };
 
 // Location updates while the app is open. Returns a stop function.

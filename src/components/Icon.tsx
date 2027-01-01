@@ -22,7 +22,9 @@ export type IconName =
   | 'directions'
   | 'walk'
   | 'flame'
-  | 'trash';
+  | 'trash'
+  | 'search'
+  | 'locate';
 
 type Props = { name: IconName; size?: number; color?: string; strokeWidth?: number };
 
@@ -95,6 +97,18 @@ const SHAPES: Record<IconName, (p: P) => React.ReactNode> = {
     <>
       <Path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" {...p} />
       <Circle cx={12} cy={12} r={4} {...p} />
+    </>
+  ),
+  search: (p) => (
+    <>
+      <Circle cx={11} cy={11} r={7} {...p} />
+      <Path d="m20 20-4-4" {...p} />
+    </>
+  ),
+  locate: (p) => (
+    <>
+      <Circle cx={12} cy={12} r={4} {...p} />
+      <Path d="M12 2v3M12 19v3M2 12h3M19 12h3" {...p} />
     </>
   ),
   directions: (p) => <Path d="M3 11 21 3l-8 18-2-8z" {...p} />,

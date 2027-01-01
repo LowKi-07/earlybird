@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Easing, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { addMinutes, CAN_GO_LIVE, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { daysText, runsOn } from '../data/arrive';
 import { useTodaySteps } from '../device/steps';
 import { geminiKeyEnding, hasGeminiKey, setGeminiKey, testGemini } from '../device/gemini';
 import { colors, ND, type } from '../theme';
@@ -15,7 +16,9 @@ export const KIND_ICON: Record<MissionKind, IconName> = { wake: 'alarm', arrive:
 // ───────────────────────── Today ─────────────────────────
 
 export function TodayScreen() {
-  const { go, points, proved, lastEarned, steps, setSteps, streak, live, wakeTime, arriveBy, office, tvPhoto, proofs, prove, targetPhrase, wakeArmedAt } = useApp();
+  const { go, points, proved, lastEarned, steps, setSteps, streak, live, wakeTime, arriveBy, office, tvPhoto, proofs, prove, targetPhrase, wakeArmedAt, arriveMissions, activeArriveId } = useApp();
+  const arriveToday = arriveMissions.find((m) => m.id === activeArriveId);
+  const arriveRuns = !!arriveToday && runsOn(arriveToday);
   // Real step count since midnight while the app is open (Expo Go: foreground only).
   const stepStatus = useTodaySteps(live, setSteps);
   useEffect(() => {
@@ -28,7 +31,7 @@ export function TodayScreen() {
   const open = (id: MissionKind) => {
     const routes = {
       wake: live ? (proved.wake ? 'wakeFound' : 'wakeSetup') : 'wakeRing',
-      arrive: proved.arrive ? 'arriveDone' : live && !office ? 'arriveSetup' : 'arriveActive',
+      arrive: proved.arrive ? 'arriveDone' : live && !arriveRuns ? 'arriveList' : 'arriveActive',
       move: proved.move ? 'stepsDone' : 'stepsActive',
       do: proved.do ? 'taskDone' : 'taskDue',
     } as const;
@@ -41,7 +44,7 @@ export function TodayScreen() {
   const title: Record<MissionKind, string> = live
     ? {
         wake: `Up at ${wakeAt}`,
-        arrive: `${office?.label ?? 'Office'} by ${arriveAt}`,
+        arrive: office ? `${office.label} by ${arriveAt}` : 'Arrive somewhere on time',
         move: `Walk ${fmt(STEP_GOAL)} steps`,
         do: MISSIONS.find((m) => m.id === 'do')!.title,
       }
@@ -49,7 +52,13 @@ export function TodayScreen() {
   const detail: Record<MissionKind, string> = live
     ? {
         wake: proved.wake ? `Found ${targetPhrase} · ${at('wake')}` : !tvPhoto ? 'Tap to set up' : wakeArmedAt ? `Scan ${targetPhrase} to stop it` : 'No alarm on · tap to add one',
-        arrive: proved.arrive ? `Checked in · ${at('arrive')}` : office ? 'Open the app when you get there' : 'Tap to save your office',
+        arrive: proved.arrive
+          ? `Checked in · ${at('arrive')}`
+          : arriveToday && !arriveRuns
+            ? `Not today · ${daysText(arriveToday.days)}`
+            : office
+              ? 'Checks you in when you get there'
+              : 'Tap to add your office, gym or college',
         move: proved.move ? `${fmt(STEP_GOAL)} steps · ${at('move')}` : `${fmt(steps)} so far · by 9:00 PM`,
         do: proved.do ? `Proved · ${at('do')}` : 'By 6:00 PM · proof: photo',
       }
@@ -135,7 +144,7 @@ export function NewMissionScreen() {
   const { back, go, setDraftKind } = useApp();
   const pick = (k: MissionKind) => {
     if (k === 'wake') go('wakeSetup');
-    else if (k === 'arrive') go('arriveSetup');
+    else if (k === 'arrive') go('arriveList');
     else {
       setDraftKind(k);
       go('configure');
@@ -289,7 +298,9 @@ function Escalation({ kind, label, time, strong }: { kind: 'ring' | 'grey' | 'bl
 // ───────────────────────── Mission set ─────────────────────────
 
 export function MissionSetScreen() {
-  const { goHome, draftKind, wakeTime, arriveBy, office, checkInRadius, alarms, targetPhrase, live } = useApp();
+  const { goHome, draftKind, wakeTime, arriveBy, office, checkInRadius, alarms, targetPhrase, live, arriveMissions, activeArriveId } = useApp();
+  const activeArrive = arriveMissions.find((m) => m.id === activeArriveId);
+  const arriveDays = activeArrive ? daysText(activeArrive.days) : 'Weekdays';
   const onCount = alarms.filter((a) => a.on).length;
   const t = (c: { h: number; m: number }) => `${fmtClock(c)} ${meridiem(c)}`;
   const SUMMARY: Record<MissionKind, { title: string; sub: string; steps: [string, string][] }> = {
@@ -300,7 +311,7 @@ export function MissionSetScreen() {
     },
     arrive: {
       title: `${office?.label ?? 'Office'} by ${t(arriveBy)}`,
-      sub: `Weekdays · check-in zone ${checkInRadius} m`,
+      sub: `${arriveDays} · check-in zone ${checkInRadius} m`,
       steps: [[t(arriveBy), 'deadline'], [t(addMinutes(arriveBy, 15)), 'half points'], ['After', 'missed']],
     },
     move: {
@@ -394,7 +405,7 @@ const WEEK: [string, Cell[]][] = [
 ];
 
 export function ProgressScreen() {
-  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, wakeTime, tvPhoto, wakeArmedAt, stopAlarm, alarms, targetName } = useApp();
+  const { back, go, points, streak, resetPrototype, resetApp, demo, setDemo, live, office, arriveMissions, wakeTime, tvPhoto, wakeArmedAt, stopAlarm, alarms, targetName } = useApp();
   return (
     <Screen gap={16}>
       <Header title="Progress" onBack={back} />
@@ -477,8 +488,8 @@ export function ProgressScreen() {
                   <Row label="Stop alarm" value="For today →" />
                 </Pressable>
               ) : null}
-              <Pressable onPress={() => go('arriveSetup')} accessibilityRole="button">
-                <Row label="Office" value={office ? office.label : 'Set up →'} />
+              <Pressable onPress={() => go('arriveList')} accessibilityRole="button">
+                <Row label="Arrive places" value={arriveMissions.length ? `${arriveMissions.length} saved →` : 'Set up →'} />
               </Pressable>
               <Pressable onPress={() => go('wakeQr')} accessibilityRole="button">
                 <Row label="Backup QR code" value="Show →" />

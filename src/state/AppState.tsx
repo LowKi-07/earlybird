@@ -3,8 +3,9 @@ import { Platform } from 'react-native';
 import { MISSIONS, MissionKind, PERFECT_DAY_BONUS, START_POINTS, START_STEPS, STREAK_DAYS, streakBonus } from '../data/mock';
 import { load, save } from '../device/storage';
 import { Place } from '../device/geo';
-import { stopOfficeWatch } from '../device/geofence';
-import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleAlarms } from '../device/notify';
+import { startOfficeWatch, stopOfficeWatch } from '../device/geofence';
+import { cancelAllAlarms, cancelArrive, cancelMove, cancelWake, scheduleAlarms, scheduleArriveDeadline } from '../device/notify';
+import { ArriveMission, ArriveRecent, newMissionId, pickToday, PlaceKind, runsOn, WEEKDAYS } from '../data/arrive';
 import { ScanTarget, targetPhrase, targetTitle, WakeAlarm } from '../data/wake';
 
 export type RouteName =
@@ -20,6 +21,7 @@ export type RouteName =
   | 'wakeHunt'
   | 'wakeScan'
   | 'wakeFound'
+  | 'arriveList'
   | 'arriveSetup'
   | 'arriveActive'
   | 'arriveLate'
@@ -40,6 +42,10 @@ export const CAN_GO_LIVE = Platform.OS !== 'web';
 
 type Saved = {
   demo: boolean;
+  arriveMissions: ArriveMission[]; // every Arrive mission (office, gym…)
+  arriveRecent: ArriveRecent[]; // one-time missions whose day has passed
+  activeArriveId: string | null; // the mission office/arriveBy/checkInRadius below describe
+  // The active Arrive mission, copied here so the map, check-in and reminders work on one at a time.
   office: Place | null;
   arriveBy: Clock;
   checkInRadius: number;
@@ -59,7 +65,17 @@ type Saved = {
   redeemed: string[];
 };
 
+// What the "Add a place" sheet hands to the map screen.
+export type ArriveDraft = { id?: string; kind: PlaceKind; name: string; place: Place | null; days: number[] };
+
 type AppState = Saved & {
+  arriveDraft: ArriveDraft | null;
+  setArriveDraft: (d: ArriveDraft | null) => void;
+  selectArrive: (id: string) => void;
+  saveArrive: () => ArriveMission | null; // saves the draft with the map screen's pin, time and zone
+  toggleArrive: (id: string) => void;
+  deleteArrive: (id: string) => void;
+  againArrive: (recentId: string) => void;
   // Derived from alarms/target so the screens can stay simple:
   // wakeTime = the next alarm to ring, wakeArmedAt = set when any alarm is on, tvPhoto = the target's photo.
   targetName: string; // "TV", "Bruno"
@@ -100,8 +116,39 @@ const NONE: Record<MissionKind, boolean> = { wake: false, arrive: false, move: f
 const startProved = (demo: boolean) => (demo ? { ...NONE, wake: true } : { ...NONE });
 const randomCode = () => Math.random().toString(36).slice(2, 10);
 
+// Demo places, so the web preview shows a filled-in list.
+const DEMO_ARRIVE: ArriveMission[] = [
+  { id: 'demo-office', kind: 'office', name: 'Work', place: { lat: 12.9698, lng: 77.75, label: 'Whitefield, Bengaluru' }, arriveBy: { h: 9, m: 30 }, radius: 100, days: WEEKDAYS, on: true, day: '' },
+  { id: 'demo-gym', kind: 'gym', name: 'Gym', place: { lat: 12.975, lng: 77.735, label: 'ITPL Main Rd, Bengaluru' }, arriveBy: { h: 19, m: 0 }, radius: 100, days: [1, 3, 5], on: true, day: '' },
+];
+const DEMO_RECENT: ArriveRecent[] = [
+  { id: 'demo-airport', kind: 'other', name: 'Airport', place: { lat: 13.1986, lng: 77.7066, label: 'Kempegowda Airport' }, arriveBy: { h: 6, m: 15 }, radius: 200, day: '2026-12-28', result: 'checked' },
+];
+
+// Points the office/arriveBy/checkInRadius copy at one mission (or clears it).
+function withActive<T extends Saved>(s: T, m: ArriveMission | null): T {
+  if (!m) return { ...s, activeArriveId: null, office: null };
+  return { ...s, activeArriveId: m.id, office: { ...m.place, label: m.name }, arriveBy: m.arriveBy, checkInRadius: m.radius };
+}
+
+// New day: one-time missions from earlier days move to Recent, and today's mission becomes the active one.
+function rollArrive(s: Saved): Saved {
+  const now = today();
+  const gone = s.arriveMissions.filter((m) => m.days.length === 0 && m.day !== now);
+  if (!gone.length && s.activeArriveId && s.arriveMissions.some((m) => m.id === s.activeArriveId && runsOn(m))) return s;
+  const recent: ArriveRecent[] = gone.map((m) => ({
+    id: m.id, kind: m.kind, name: m.name, place: m.place, arriveBy: m.arriveBy, radius: m.radius, day: m.day,
+    result: m.done?.day === m.day ? m.done.result : 'missed',
+  }));
+  const missions = s.arriveMissions.filter((m) => !gone.includes(m));
+  return withActive({ ...s, arriveMissions: missions, arriveRecent: [...recent, ...s.arriveRecent].slice(0, 8) }, pickToday(missions));
+}
+
 const fresh = (demo: boolean): Saved => ({
   demo,
+  arriveMissions: demo ? DEMO_ARRIVE : [],
+  arriveRecent: demo ? DEMO_RECENT : [],
+  activeArriveId: demo ? 'demo-office' : null,
   office: null,
   arriveBy: { h: 9, m: 30 },
   checkInRadius: 100,
@@ -127,6 +174,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(!CAN_GO_LIVE);
   const [steps, setSteps] = useState(START_STEPS);
   const [draftKind, setDraftKind] = useState<MissionKind>('move');
+  const [arriveDraft, setArriveDraft] = useState<ArriveDraft | null>(null);
   const hydrated = useRef(!CAN_GO_LIVE);
 
   // Load what the phone remembers; start a new day's missions if the date changed.
@@ -138,6 +186,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         // Saved before alarms became a list: turn the single alarm and TV photo into the new shape.
         if (!s.alarms) merged.alarms = s.wakeArmedAt ? [{ id: 'first', h: s.wakeTime.h, m: s.wakeTime.m, on: true, armedAt: s.wakeArmedAt }] : [];
         if (!s.target && s.tvPhoto) merged.target = { kind: 'tv', name: 'TV', photo: s.tvPhoto };
+        // Saved before Arrive had a list: the one office becomes an every-day mission.
+        if (!s.arriveMissions) {
+          merged.arriveMissions = s.office
+            ? [{ id: newMissionId(), kind: 'office', name: s.office.label, place: s.office, arriveBy: s.arriveBy ?? { h: 9, m: 30 }, radius: s.checkInRadius ?? 100, days: [0, 1, 2, 3, 4, 5, 6], on: true, day: today() }]
+            : [];
+          merged.arriveRecent = [];
+          merged.activeArriveId = merged.arriveMissions[0]?.id ?? null;
+        }
+        Object.assign(merged, rollArrive(merged));
         if (merged.day !== today()) {
           Object.assign(merged, { day: today(), proved: startProved(merged.demo), lastEarned: {}, proofs: {} });
         }
@@ -176,6 +233,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         if (s.lastEarned[id]) return { ...s, proofs };
         return { ...s, proofs, lastEarned: { ...s.lastEarned, [id]: { base, streak, perfect: 0, total: base + streak } } };
       }
+      if (id === 'arrive' && s.activeArriveId) {
+        const result = factor >= 1 ? 'checked' : factor > 0 ? 'late' : 'missed';
+        s = { ...s, arriveMissions: s.arriveMissions.map((m) => (m.id === s.activeArriveId ? { ...m, done: { day: today(), result } } : m)) };
+      }
       const perfect = others && factor > 0 ? PERFECT_DAY_BONUS : 0;
       const earned: Earned = { base, streak, perfect, total: base + streak + perfect, factor };
       return {
@@ -191,12 +252,95 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (id === 'move') cancelMove();
   }, []);
 
+  // ── Arrive missions ──
+  const selectArrive = useCallback((id: string) => {
+    setSaved((s) => withActive(s, s.arriveMissions.find((m) => m.id === id) ?? null));
+  }, []);
+
+  // Saves the draft from "Add a place" with the pin, time and zone chosen on the map (office/arriveBy/checkInRadius).
+  const saveArrive = useCallback((): ArriveMission | null => {
+    const d = arriveDraft;
+    const pin = saved.office;
+    if (!pin) return null;
+    const old = d?.id ? saved.arriveMissions.find((m) => m.id === d.id) : saved.arriveMissions.find((m) => m.id === saved.activeArriveId);
+    const m: ArriveMission = {
+      id: old?.id ?? newMissionId(),
+      kind: d?.kind ?? old?.kind ?? 'office',
+      name: (d?.name || old?.name || pin.label).trim(),
+      // The pin's label is the mission name until it is moved, then the spot's own name.
+      place: { lat: pin.lat, lng: pin.lng, label: pin.label !== (d?.name || old?.name) ? pin.label : d?.place ? [d.place.label, (d.place as { sub?: string }).sub].filter(Boolean).join(', ') : old?.place.label ?? pin.label },
+      arriveBy: saved.arriveBy,
+      radius: saved.checkInRadius,
+      days: d ? d.days : old?.days ?? WEEKDAYS,
+      on: true,
+      day: today(),
+    };
+    setSaved((s) => {
+      const exists = s.arriveMissions.some((x) => x.id === m.id);
+      const list = exists ? s.arriveMissions.map((x) => (x.id === m.id ? { ...x, ...m, done: x.done } : x)) : [...s.arriveMissions, m];
+      return withActive({ ...s, arriveMissions: list }, m);
+    });
+    setArriveDraft(null);
+    return m;
+  }, [arriveDraft, saved.office, saved.arriveBy, saved.checkInRadius, saved.arriveMissions, saved.activeArriveId]);
+
+  const toggleArrive = useCallback((id: string) => {
+    setSaved((s) => {
+      const list = s.arriveMissions.map((m) => (m.id === id ? { ...m, on: !m.on, day: m.days.length ? m.day : today() } : m));
+      const active = list.find((m) => m.id === s.activeArriveId);
+      return withActive({ ...s, arriveMissions: list }, active && active.on ? active : pickToday(list));
+    });
+  }, []);
+
+  const deleteArrive = useCallback((id: string) => {
+    setSaved((s) => {
+      const list = s.arriveMissions.filter((m) => m.id !== id);
+      const active = list.find((m) => m.id === s.activeArriveId);
+      return withActive({ ...s, arriveMissions: list }, active ?? pickToday(list));
+    });
+  }, []);
+
+  // "Set again" on a recent one-time mission: the same place and time, for today.
+  const againArrive = useCallback((recentId: string) => {
+    setSaved((s) => {
+      const r = s.arriveRecent.find((x) => x.id === recentId);
+      if (!r) return s;
+      const m: ArriveMission = { id: newMissionId(), kind: r.kind, name: r.name, place: r.place, arriveBy: r.arriveBy, radius: r.radius, days: [], on: true, day: today() };
+      return withActive({ ...s, arriveMissions: [...s.arriveMissions, m], arriveRecent: s.arriveRecent.filter((x) => x.id !== recentId) }, m);
+    });
+  }, []);
+
+  // Keep the deadline reminder and the background check-in zone on today's active mission.
+  const live = CAN_GO_LIVE && !saved.demo;
+  const active = saved.arriveMissions.find((m) => m.id === saved.activeArriveId) ?? null;
+  const activeToday = !!active && runsOn(active);
+  useEffect(() => {
+    if (!ready || !live) return;
+    if (!active || !activeToday || saved.proved.arrive) {
+      cancelArrive().catch(() => {});
+      if (!active) stopOfficeWatch().catch(() => {});
+      return;
+    }
+    const due = new Date();
+    due.setHours(active.arriveBy.h, active.arriveBy.m, 0, 0);
+    if (due.getTime() > Date.now()) scheduleArriveDeadline(active.arriveBy.h, active.arriveBy.m, active.name).catch(() => {});
+    else cancelArrive().catch(() => {});
+    startOfficeWatch({ ...active.place, label: active.name }, active.radius).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, live, active?.id, active?.place.lat, active?.place.lng, active?.arriveBy.h, active?.arriveBy.m, active?.radius, activeToday, saved.proved.arrive]);
+
   const redeem = useCallback((id: string, cost: number) => {
     setSaved((s) => (s.points < cost || s.redeemed.includes(id) ? s : { ...s, points: s.points - cost, redeemed: [...s.redeemed, id] }));
   }, []);
 
   const setDemo = useCallback((demo: boolean) => {
-    setSaved((s) => ({ ...s, demo, proved: startProved(demo), lastEarned: {}, proofs: {} }));
+    setSaved((s) => {
+      const base = { ...s, demo, proved: startProved(demo), lastEarned: {}, proofs: {} };
+      // The demo brings its own sample places; leaving it restores an empty list only if the sample was all there was.
+      if (demo) return { ...base, arriveMissions: DEMO_ARRIVE, arriveRecent: DEMO_RECENT, activeArriveId: 'demo-office', office: null };
+      const mine = s.arriveMissions.filter((m) => !m.id.startsWith('demo-'));
+      return withActive({ ...base, arriveMissions: mine, arriveRecent: s.arriveRecent.filter((r) => !r.id.startsWith('demo-')) }, pickToday(mine));
+    });
     setSteps(demo ? START_STEPS : 0);
     setStack(['today']);
   }, []);
@@ -233,7 +377,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       ...saved,
       ...derivedWake(saved),
       ready,
-      live: CAN_GO_LIVE && !saved.demo,
+      live,
+      arriveDraft,
+      setArriveDraft,
+      selectArrive,
+      saveArrive,
+      toggleArrive,
+      deleteArrive,
+      againArrive,
       route: stack[stack.length - 1],
       depth: stack.length,
       go,
@@ -253,7 +404,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       stopAlarm,
       resetApp,
     }),
-    [saved, ready, stack, go, replace, back, goHome, prove, steps, draftKind, redeem, update, setDemo, resetPrototype, stopAlarm, resetApp],
+    [saved, ready, live, stack, go, replace, back, goHome, prove, steps, draftKind, redeem, update, setDemo, resetPrototype, stopAlarm, resetApp, arriveDraft, selectArrive, saveArrive, toggleArrive, deleteArrive, againArrive],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

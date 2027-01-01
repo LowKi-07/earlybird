@@ -262,7 +262,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const d = arriveDraft;
     const pin = saved.office;
     if (!pin) return null;
-    const old = d?.id ? saved.arriveMissions.find((m) => m.id === d.id) : saved.arriveMissions.find((m) => m.id === saved.activeArriveId);
+    // A draft from "Add a place" is a new mission unless it names one to edit; without a draft, the active one is being edited.
+    const old = d ? (d.id ? saved.arriveMissions.find((m) => m.id === d.id) : undefined) : saved.arriveMissions.find((m) => m.id === saved.activeArriveId);
     const m: ArriveMission = {
       id: old?.id ?? newMissionId(),
       kind: d?.kind ?? old?.kind ?? 'office',
@@ -438,4 +439,13 @@ export const addMinutes = ({ h, m }: Clock, d: number): Clock => {
   const t = (((h * 60 + m + d) % 1440) + 1440) % 1440;
   return { h: Math.floor(t / 60), m: t % 60 };
 };
+// A length of time in words: "45 min", "1 hr", "1 hr 10 min".
+export const fmtMinutes = (mins: number) => {
+  const n = Math.max(0, Math.round(mins));
+  if (n < 60) return `${n} min`;
+  const h = Math.floor(n / 60);
+  const m = n % 60;
+  return m ? `${h} hr ${m} min` : `${h} hr`;
+};
+
 export const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

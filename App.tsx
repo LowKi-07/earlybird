@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, AppState as RNAppState, Easing, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { AppStateProvider, RouteName, useApp } from './src/state/AppState';
+import { AppStateProvider, fmtMinutes, RouteName, useApp } from './src/state/AppState';
 import { WEB_FRAME } from './src/components/useScreenWidth';
 import { colors, ND } from './src/theme';
 import { ConfigureScreen, MissionSetScreen, NewMissionScreen, ProgressScreen, RewardsScreen, TodayScreen } from './src/screens/HomeScreens';
@@ -136,7 +136,7 @@ function useBackgroundArrival() {
       deadline.setHours(arriveBy.h, arriveBy.m, 0, 0);
       const lateMin = (a.at - deadline.getTime()) / 60000;
       const factor = lateMin <= 0 ? 1 : lateMin <= 15 ? 0.5 : 0;
-      prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${Math.round(-lateMin)} min early` : `${Math.round(lateMin)} min late` } });
+      prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${fmtMinutes(-lateMin)} early` : `${fmtMinutes(lateMin)} late` } });
     };
     check().catch(() => {});
     const sub = RNAppState.addEventListener('change', (s) => s === 'active' && check().catch(() => {}));

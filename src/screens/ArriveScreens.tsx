@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Keyboard, LayoutChangeEvent, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { addMinutes, Clock, fmtClock, fmtTime, meridiem, useApp } from '../state/AppState';
+import { addMinutes, Clock, fmtClock, fmtMinutes, fmtTime, meridiem, useApp } from '../state/AppState';
 import { TimeField } from '../components/TimePicker';
 import { colors, type } from '../theme';
 import { fmt } from '../data/mock';
@@ -14,7 +14,8 @@ import { LiveMap } from '../components/LiveMap';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
 import { startOfficeWatch } from '../device/geofence';
 import { askLocation, currentPlace, distanceM, fetchRoute, findAddress, Fix, fmtDistance, nameOfSpot, PlaceHit, searchPlaces, watchFixes } from '../device/geo';
-import { daysText, nextRunText, runsOn } from '../data/arrive';
+import { daysText, kindLabel, nextRunText, PLACE_KINDS, runsOn, WEEKDAYS } from '../data/arrive';
+import { ArriveDraft } from '../state/AppState';
 import * as Location from 'expo-location';
 import { askNotifications, scheduleArriveDeadline } from '../device/notify';
 
@@ -47,39 +48,67 @@ const deadlineToday = (c: Clock) => {
 // ───────────────────────── Setup ─────────────────────────
 
 export function ArriveSetupScreen() {
-  const { live } = useApp();
-  return live ? <ArriveSetupLive /> : <ArriveSetupDemo />;
+  const { live, arriveDraft } = useApp();
+  // Adding a place (and everything on the phone) uses the one-screen map + details; the plain demo keeps its mock.
+  return live || arriveDraft ? <ArriveAdd /> : <ArriveSetupDemo />;
 }
 
-// Live set-up: the map fills most of the screen. Search or tap the map to place the office.
-function ArriveSetupLive() {
-  const { back, replace, checkInRadius, update, office, arriveBy, setDraftKind, arriveDraft, saveArrive } = useApp();
-  const title = arriveDraft?.name || office?.label;
+const DAY_BUTTONS = [
+  { d: 1, s: 'M', f: 'Monday' },
+  { d: 2, s: 'T', f: 'Tuesday' },
+  { d: 3, s: 'W', f: 'Wednesday' },
+  { d: 4, s: 'T', f: 'Thursday' },
+  { d: 5, s: 'F', f: 'Friday' },
+  { d: 6, s: 'S', f: 'Saturday' },
+  { d: 0, s: 'S', f: 'Sunday' },
+];
+
+// Add (or edit) an Arrive place on one screen: the map on the top half, and a sheet with search,
+// name, arrive-by time, repeat days and check-in zone.
+function ArriveAdd() {
+  const { back, replace, live, checkInRadius, update, office, arriveBy, setDraftKind, arriveDraft, setArriveDraft, saveArrive, arriveMissions, activeArriveId } = useApp();
   const insets = useSafeAreaInsets();
+  const editing = !arriveDraft ? arriveMissions.find((m) => m.id === activeArriveId) : undefined;
+  const kind = arriveDraft?.kind ?? editing?.kind ?? 'office';
+  const name = arriveDraft?.name ?? editing?.name ?? '';
+  const days = arriveDraft?.days ?? editing?.days ?? WEEKDAYS;
+  const setDraft = (patch: Partial<ArriveDraft>) => setArriveDraft({ kind, name, place: arriveDraft?.place ?? null, days, id: editing?.id ?? arriveDraft?.id, ...patch });
+  const word = kindLabel(kind).toLowerCase();
+
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<PlaceHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [you, setYou] = useState<{ lat: number; lng: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const [sheetH, setSheetH] = useState(230);
+  const [screenH, setScreenH] = useState(844);
+  const mapH = Math.round(screenH * 0.5); // the map takes the top half
   const topPad = Math.max(insets.top, 12);
 
-  // Show where you are (and bias the search towards it).
+  // Show where you are, and nudge the search towards it.
   useEffect(() => {
+    if (!live) return;
     (async () => {
       if (!(await askLocation())) return;
       const last = await Location.getLastKnownPositionAsync().catch(() => null);
       if (last) setYou({ lat: last.coords.latitude, lng: last.coords.longitude });
     })();
-  }, []);
+  }, [live]);
 
-  // Search as you type (after a short pause).
+  // Search as you type, after a short pause.
   useEffect(() => {
     const q = query.trim();
     if (q.length < 3) {
       setHits([]);
       setSearching(false);
+      return;
+    }
+    if (!live) {
+      const cap = q.charAt(0).toUpperCase() + q.slice(1);
+      setHits([
+        { lat: 12.9716, lng: 77.7499, label: cap, sub: 'Whitefield, Bengaluru' },
+        { lat: 12.958, lng: 77.7146, label: `${cap} (Marathahalli)`, sub: 'Outer Ring Rd, Bengaluru' },
+      ]);
       return;
     }
     setSearching(true);
@@ -89,16 +118,17 @@ function ArriveSetupLive() {
       if (gone) return;
       setHits(found);
       setSearching(false);
-      setMsg(found.length ? '' : 'No places found. Try adding the area or city.');
+      setMsg(found.length ? '' : 'No places found. Add the area or city, or tap the map.');
     }, 450);
     return () => {
       gone = true;
       clearTimeout(t);
     };
-  }, [query]);
+  }, [query, live]);
 
   const choose = (h: PlaceHit) => {
-    update({ office: { lat: h.lat, lng: h.lng, label: h.label } });
+    update({ office: { lat: h.lat, lng: h.lng, label: [h.label, h.sub].filter(Boolean).join(', ') } });
+    if (!name.trim()) setDraft({ name: h.label });
     setQuery('');
     setHits([]);
     setMsg('');
@@ -108,7 +138,8 @@ function ArriveSetupLive() {
   const pickOnMap = async (p: { lat: number; lng: number }) => {
     Keyboard.dismiss();
     setHits([]);
-    update({ office: { ...p, label: office?.label ?? 'Office' } });
+    setMsg('');
+    update({ office: { ...p, label: 'Pinned spot' } });
     const label = await nameOfSpot(p.lat, p.lng);
     update({ office: { ...p, label } });
   };
@@ -118,7 +149,7 @@ function ArriveSetupLive() {
     setMsg('');
     try {
       if (!(await askLocation())) return setMsg('Allow location for Earlybird in Settings.');
-      const place = await currentPlace('Office');
+      const place = await currentPlace(kindLabel(kind));
       setYou(place);
       update({ office: { ...place, label: await nameOfSpot(place.lat, place.lng) } });
     } catch {
@@ -128,115 +159,134 @@ function ArriveSetupLive() {
     }
   };
 
-  const setMission = async () => {
-    if (!office) return setMsg('Search for the place or tap it on the map first.');
+  const add = async () => {
+    if (!office) return setMsg(`Search the ${word}, or tap it on the map.`);
+    if (!name.trim()) return setMsg(`Give the ${word} a name.`);
     setBusy(true);
-    await askNotifications();
-    // Asks for "Always" location so the real iPhone app can check you in with Earlybird closed.
-    await startOfficeWatch(office, checkInRadius);
+    if (live) {
+      await askNotifications();
+      // Asks for "Always" location so the real iPhone app can check you in with Earlybird closed.
+      await startOfficeWatch(office, checkInRadius);
+    }
     setBusy(false);
+    if (!arriveDraft) setDraft({});
     saveArrive(); // saving also schedules the deadline reminder (see AppState)
     setDraftKind('arrive');
-    replace('missionSet');
+    replace('arriveList');
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
+    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
       <StatusBar style="dark" />
-      <LiveMap
-        place={office}
-        radius={checkInRadius}
-        you={you}
-        onPick={pickOnMap}
-        padding={{ top: topPad + 56, bottom: sheetH - 24 }}
-        style={StyleSheet.absoluteFill}
-      />
-
-      {/* Search bar over the map */}
-      <View style={{ position: 'absolute', left: 12, right: 12, top: topPad, gap: 8 }}>
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back" hitSlop={6} style={({ pressed }) => [st.floatBtn, pressed && { opacity: 0.7 }]}>
-            <Icon name="back" size={18} strokeWidth={2.4} color={colors.ink} />
+      <View style={{ height: mapH + 28 }}>
+        <LiveMap place={office} radius={checkInRadius} you={you} onPick={pickOnMap} padding={{ top: topPad + 40, bottom: 40 }} style={StyleSheet.absoluteFill} />
+        <Pressable onPress={back} accessibilityRole="button" accessibilityLabel="Back" hitSlop={6} style={({ pressed }) => [st.floatBtn, { position: 'absolute', left: 12, top: topPad }, pressed && { opacity: 0.7 }]}>
+          <Icon name="back" size={18} strokeWidth={2.4} color={colors.ink} />
+        </Pressable>
+        {live ? (
+          <Pressable onPress={useHere} disabled={busy} accessibilityRole="button" accessibilityLabel="Use my current location" style={({ pressed }) => [st.floatBtn, { position: 'absolute', right: 16, bottom: 44 }, pressed && { opacity: 0.7 }]}>
+            {busy ? <ActivityIndicator size="small" color={colors.ink} /> : <Icon name="locate" size={20} color={colors.ink} />}
           </Pressable>
-          <View style={st.searchBar}>
-            <Icon name="search" size={18} color={colors.ink2} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search office, place or address"
-              placeholderTextColor={colors.ink3}
-              returnKeyType="search"
-              autoCorrect={false}
-              style={{ flex: 1, fontSize: 16, color: colors.ink, height: 44 }}
-            />
-            {searching ? <ActivityIndicator size="small" color={colors.ink2} /> : null}
-            {query ? (
-              <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8}>
-                <Icon name="close" size={16} color={colors.ink2} />
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-        {hits.length ? (
-          <View style={st.results}>
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 300 }}>
-              {hits.map((h, i) => (
-                <Pressable
-                  key={`${h.lat},${h.lng},${i}`}
-                  onPress={() => choose(h)}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [st.resultRow, i > 0 && { borderTopWidth: 1, borderTopColor: colors.cardLine }, pressed && { backgroundColor: colors.card }]}
-                >
-                  <Icon name="pin" size={18} color={colors.arrive} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink }} numberOfLines={1}>
-                      {h.label}
-                    </Text>
-                    {h.sub ? (
-                      <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>
-                        {h.sub}
-                      </Text>
-                    ) : null}
-                  </View>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
         ) : null}
       </View>
 
-      {/* Bottom sheet: the place, time, zone and the button */}
-      <View style={[st.liveSheet, { paddingBottom: Math.max(insets.bottom, 16) }]} onLayout={(e) => setSheetH(e.nativeEvent.layout.height)}>
-        <Pressable onPress={useHere} disabled={busy} accessibilityRole="button" accessibilityLabel="Use my current location" style={({ pressed }) => [st.locateBtn, pressed && { opacity: 0.7 }]}>
-          {busy ? <ActivityIndicator size="small" color={colors.ink} /> : <Icon name="locate" size={20} color={colors.ink} />}
-        </Pressable>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <View style={st.placeDot}>
-            <Icon name="pin" size={18} color={colors.white} />
+      <View style={[st.addSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <View style={st.grabber} />
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 8 }} showsVerticalScrollIndicator={false}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.arrive }} />
+            <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.4, color: colors.ink }}>{editing ? `Edit ${editing.name}` : `New ${word}`}</Text>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.ink }} numberOfLines={1}>
-              {title || 'Pick the place'}
-            </Text>
-            <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>
-              {msg || (office ? (office.label !== title ? office.label : 'Tap the map or drag the pin to adjust') : 'Search above, or tap it on the map')}
-            </Text>
-          </View>
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TimeField label="Arrive by" value={arriveBy} onChange={(c) => update({ arriveBy: c })} size={15} />
-          <View style={[st.segment, { flex: 1, padding: 3 }]}>
-            {RADII.map((m) => {
-              const on = m === checkInRadius;
-              return (
-                <Pressable key={m} onPress={() => update({ checkInRadius: m })} accessibilityRole="button" accessibilityLabel={`Check in within ${m} metres`} style={[st.segBtn, { height: 36 }, on && { backgroundColor: colors.ink }]}>
-                  <Text style={[st.segText, { fontSize: 13 }, on && { color: colors.white, fontWeight: '700' }]}>{m}m</Text>
+
+          <View style={{ zIndex: 2 }}>
+            <View style={st.sheetSearch}>
+              <Icon name="search" size={18} color={colors.ink2} />
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder={`Search ${word} name or address`}
+                placeholderTextColor={colors.ink3}
+                returnKeyType="search"
+                autoCorrect={false}
+                style={{ flex: 1, fontSize: 16, color: colors.ink, height: 48 }}
+                accessibilityLabel={`Search the ${word} by name or address`}
+              />
+              {searching ? <ActivityIndicator size="small" color={colors.ink2} /> : null}
+              {query ? (
+                <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8}>
+                  <Icon name="close" size={16} color={colors.ink2} />
                 </Pressable>
-              );
-            })}
+              ) : null}
+            </View>
+            {hits.length ? (
+              <View style={st.results}>
+                {hits.slice(0, 5).map((h, i) => (
+                  <Pressable key={`${h.lat},${h.lng},${i}`} onPress={() => choose(h)} accessibilityRole="button" style={({ pressed }) => [st.resultRow, i > 0 && { borderTopWidth: 1, borderTopColor: colors.divider }, pressed && { backgroundColor: colors.card }]}>
+                    <Icon name="pin" size={18} color={colors.arrive} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 15, fontWeight: '600', color: colors.ink }} numberOfLines={1}>{h.label}</Text>
+                      {h.sub ? <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>{h.sub}</Text> : null}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
           </View>
-        </View>
-        <Button label="Set mission · +30 pts" onPress={setMission} disabled={busy || !office} style={{ height: 52 }} />
+
+          <Text style={{ fontSize: 13, color: msg ? colors.ink : colors.ink2, fontWeight: msg ? '600' : '400' }} numberOfLines={2}>
+            {msg || (office ? `Pin: ${office.label}. Tap the map or drag the pin to adjust.` : 'Search above, or tap the map to drop the pin.')}
+          </Text>
+
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[type.eyebrow, { color: colors.ink2, fontSize: 11 }]}>Name</Text>
+              <TextInput
+                value={name}
+                onChangeText={(t) => (setDraft({ name: t }), setMsg(''))}
+                placeholder={PLACE_KINDS.find((k) => k.kind === kind)?.placeholder}
+                placeholderTextColor={colors.ink3}
+                autoCapitalize="words"
+                style={st.nameField}
+                accessibilityLabel="Name"
+              />
+            </View>
+            <View style={{ gap: 4 }}>
+              <Text style={[type.eyebrow, { color: colors.ink2, fontSize: 11 }]}>Arrive by</Text>
+              <TimeField label="Arrive by" value={arriveBy} onChange={(c) => update({ arriveBy: c })} size={15} />
+            </View>
+          </View>
+
+          <View style={{ gap: 6 }}>
+            <Text style={[type.eyebrow, { color: colors.ink2, fontSize: 11 }]}>Repeat · {days.length ? daysText(days) : 'Once, today only'}</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              {DAY_BUTTONS.map((x) => {
+                const on = days.includes(x.d);
+                return (
+                  <Pressable
+                    key={x.d}
+                    onPress={() => setDraft({ days: on ? days.filter((d) => d !== x.d) : [...days, x.d] })}
+                    accessibilityRole="button"
+                    accessibilityLabel={x.f}
+                    accessibilityState={{ selected: on }}
+                    style={[st.day, on && st.dayOn]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: on ? colors.white : colors.ink }}>{x.s}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={[st.segment, { padding: 3 }]}>
+            {RADII.map((m) => (
+              <Pressable key={m} onPress={() => update({ checkInRadius: m })} accessibilityRole="button" accessibilityState={{ selected: m === checkInRadius }} accessibilityLabel={`Check in within ${m} metres`} style={[st.segBtn, { height: 36 }, m === checkInRadius && { backgroundColor: colors.ink }]}>
+                <Text style={[st.segText, { fontSize: 13 }, m === checkInRadius && { color: colors.white, fontWeight: '700' }]}>{m}m</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Button label={editing ? 'Save mission' : 'Add mission · +30 pts'} onPress={add} disabled={busy} style={{ height: 54 }} />
+        </ScrollView>
       </View>
     </View>
   );
@@ -441,7 +491,7 @@ function ArriveActiveDemo() {
         title="Reach Work by 9:30"
         stats={[
           { value: `${km.toFixed(1)} km`, label: 'to go' },
-          { value: `${Math.round(km * 2)} min`, label: 'ETA 9:11' },
+          { value: fmtMinutes(km * 2), label: 'ETA 9:11' },
           { value: 'On track', label: '19 min early', good: true },
         ]}
         note={`Checks you in automatically within ${checkInRadius}m. Nothing to tap.`}
@@ -502,7 +552,7 @@ function ArriveActiveLive() {
             done.current = true;
             const lateMin = (Date.now() - deadlineToday(arriveBy).getTime()) / 60000;
             const factor = lateMin <= 0 ? 1 : lateMin <= LATE_GRACE_MIN ? 0.5 : 0;
-            prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${Math.round(-lateMin)} min early` : `${Math.round(lateMin)} min late` } });
+            prove('arrive', { factor, proof: { note: lateMin <= 0 ? `${fmtMinutes(-lateMin)} early` : `${fmtMinutes(lateMin)} late` } });
             replace('arriveDone');
           }
         },
@@ -561,14 +611,14 @@ function ArriveActiveLive() {
             value: dist === null ? '–' : dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`,
             label: inside ? 'inside the zone' : 'to go',
           },
-          { value: eta !== null ? `${eta} min` : '–', label: eta !== null ? (speedEta !== null ? 'at this speed' : 'by road') : fix ? `GPS ±${Math.round(fix.accuracy)} m` : 'finding you' },
+          { value: eta !== null ? fmtMinutes(eta) : '–', label: eta !== null ? (speedEta !== null ? 'at this speed' : 'by road') : fix ? `GPS ±${Math.round(fix.accuracy)} m` : 'finding you' },
           !today
             ? { value: 'Not today', label: next ? `Next: ${next}` : daysText(mission!.days) }
             : missed
               ? { value: 'Missed', label: next ? `Next: ${next}` : 'today', bad: true }
               : minsLeft >= 0
-                ? { value: `${Math.round(minsLeft)} min`, label: `until ${fmtClock(arriveBy)}`, good: eta === null || eta <= minsLeft }
-                : { value: `${Math.round(-minsLeft)} min`, label: 'late · half points', bad: true },
+                ? { value: fmtMinutes(minsLeft), label: `until ${fmtClock(arriveBy)}`, good: eta === null || eta <= minsLeft }
+                : { value: fmtMinutes(-minsLeft), label: 'late · half points', bad: true },
         ]}
         note={
           denied
@@ -765,6 +815,12 @@ const st = StyleSheet.create({
   searchBar: { flex: 1, height: 48, borderRadius: 24, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   results: { backgroundColor: colors.white, borderRadius: 18, overflow: 'hidden', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 14, shadowOffset: { width: 0, height: 4 } },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
+  addSheet: { flex: 1, marginTop: -28, backgroundColor: colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 8, paddingHorizontal: 18, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: -4 } },
+  grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: '#DCDCDC', marginBottom: 8 },
+  sheetSearch: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, borderRadius: 14, backgroundColor: '#F2F2F2', paddingHorizontal: 12 },
+  nameField: { height: 44, borderRadius: 12, borderWidth: 1, borderColor: '#E0E0E0', paddingHorizontal: 12, fontSize: 16, color: colors.ink },
+  day: { width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: '#E0E0E0', alignItems: 'center', justifyContent: 'center' },
+  dayOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   liveSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: colors.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 18, paddingHorizontal: 18, gap: 12, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: -4 } },
   locateBtn: { position: 'absolute', right: 16, top: -60, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   placeDot: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.arrive, alignItems: 'center', justifyContent: 'center' },

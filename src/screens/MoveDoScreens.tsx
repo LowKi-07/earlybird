@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { fmtTime, useApp } from '../state/AppState';
+import { fmtMinutes, fmtTime, useApp } from '../state/AppState';
 import { colors, type } from '../theme';
 import { fmt, STEP_GOAL } from '../data/mock';
 import { Header, Screen, Spacer } from '../components/Screen';
@@ -73,7 +73,7 @@ export function StepsActiveScreen() {
           <Text style={{ fontSize: 14, color: colors.ink2 }}>of 10,000 steps</Text>
         </Ring>
         <Text style={{ fontSize: 16, fontWeight: '700', color: colors.ink }}>
-          {live && status !== 'ok' ? STEP_HELP[status] : walking ? 'Walking… keep it up' : `${fmt(left)} to go · about a ${walkMin} min walk`}
+          {live && status !== 'ok' ? STEP_HELP[status] : walking ? 'Walking… keep it up' : `${fmt(left)} to go · about a ${fmtMinutes(walkMin)} walk`}
         </Text>
         <Text style={[type.small, { color: colors.ink2, textAlign: 'center' }]}>Deadline 9:00 PM · rings at 8:00 PM if you're short</Text>
       </Card>

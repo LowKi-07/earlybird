@@ -12,6 +12,8 @@ import { ensureWake, firedKitAlarmAt, onNotificationTap, scheduleAlarms, setupNo
 import { alarmDue, lastOccurrence, useAlarmRinging } from './src/device/alarm';
 import { takeOpenedBy } from './modules/earlybird-alarm/src';
 import { ArriveActiveScreen, ArriveDoneScreen, ArriveLateScreen, ArriveSetupScreen } from './src/screens/ArriveScreens';
+import { ArriveListScreen } from './src/screens/ArriveListScreen';
+import { runsOn } from './src/data/arrive';
 import {
   StepsActiveScreen,
   StepsDoneScreen,
@@ -34,6 +36,7 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
   wakeHunt: WakeHuntScreen,
   wakeScan: WakeScanScreen,
   wakeFound: WakeFoundScreen,
+  arriveList: ArriveListScreen,
   arriveSetup: ArriveSetupScreen,
   arriveActive: ArriveActiveScreen,
   arriveLate: ArriveLateScreen,
@@ -121,9 +124,11 @@ function useWakeAlarm() {
 
 // Office check-in done in the background (geofence, real iPhone app only): count it when Earlybird opens.
 function useBackgroundArrival() {
-  const { ready, live, proved, prove, arriveBy, office } = useApp();
+  const { ready, live, proved, prove, arriveBy, office, arriveMissions, activeArriveId } = useApp();
+  const mission = arriveMissions.find((m) => m.id === activeArriveId);
+  const today = !!mission && runsOn(mission);
   useEffect(() => {
-    if (!ready || !live || !office || proved.arrive) return;
+    if (!ready || !live || !office || !today || proved.arrive) return;
     const check = async () => {
       const a = await todaysArrival();
       if (!a) return;
@@ -136,7 +141,7 @@ function useBackgroundArrival() {
     check().catch(() => {});
     const sub = RNAppState.addEventListener('change', (s) => s === 'active' && check().catch(() => {}));
     return () => sub.remove();
-  }, [ready, live, office, proved.arrive, prove, arriveBy]);
+  }, [ready, live, office, today, proved.arrive, prove, arriveBy]);
 }
 
 // Minimal navigator: render the top route and fade/slide it in whenever it changes.

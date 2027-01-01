@@ -72,6 +72,26 @@ export async function nameOfSpot(lat: number, lng: number): Promise<string> {
   return 'Pinned spot';
 }
 
+// The road route between two points, as a line to draw on the map. Uses OSRM's public server
+// (free OpenStreetMap routing, no key). Returns a straight line if it can't be reached.
+export async function fetchRoute(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<{ points: { lat: number; lng: number }[]; road: boolean; km?: number; min?: number }> {
+  const straight = { points: [from, to], road: false };
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 10000);
+    const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`, { signal: ctl.signal });
+    clearTimeout(t);
+    if (!res.ok) return straight;
+    const data = await res.json();
+    const r = data.routes?.[0];
+    const coords: [number, number][] = r?.geometry?.coordinates ?? [];
+    if (coords.length < 2) return straight;
+    return { points: coords.map(([lng, lat]) => ({ lat, lng })), road: true, km: r.distance / 1000, min: r.duration / 60 };
+  } catch {
+    return straight;
+  }
+}
+
 export type Fix = { lat: number; lng: number; accuracy: number; speed: number | null; at: number };
 
 // Location updates while the app is open. Returns a stop function.

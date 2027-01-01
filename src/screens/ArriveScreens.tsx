@@ -13,7 +13,8 @@ import { MAP, MAP_FULL, Region, StreetMap } from '../components/Illustrations';
 import { LiveMap } from '../components/LiveMap';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
 import { startOfficeWatch } from '../device/geofence';
-import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, nameOfSpot, PlaceHit, searchPlaces, watchFixes } from '../device/geo';
+import { askLocation, currentPlace, distanceM, fetchRoute, findAddress, Fix, fmtDistance, nameOfSpot, PlaceHit, searchPlaces, watchFixes } from '../device/geo';
+import { daysText, nextRunText, runsOn } from '../data/arrive';
 import * as Location from 'expo-location';
 import { askNotifications, scheduleArriveDeadline } from '../device/notify';
 
@@ -52,7 +53,8 @@ export function ArriveSetupScreen() {
 
 // Live set-up: the map fills most of the screen. Search or tap the map to place the office.
 function ArriveSetupLive() {
-  const { back, replace, checkInRadius, update, office, arriveBy, setDraftKind } = useApp();
+  const { back, replace, checkInRadius, update, office, arriveBy, setDraftKind, arriveDraft, saveArrive } = useApp();
+  const title = arriveDraft?.name || office?.label;
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<PlaceHit[]>([]);
@@ -127,11 +129,13 @@ function ArriveSetupLive() {
   };
 
   const setMission = async () => {
-    if (!office) return setMsg('Search for your office or tap it on the map first.');
+    if (!office) return setMsg('Search for the place or tap it on the map first.');
     setBusy(true);
-    if (await askNotifications()) await scheduleArriveDeadline(arriveBy.h, arriveBy.m, office.label);
+    await askNotifications();
+    // Asks for "Always" location so the real iPhone app can check you in with Earlybird closed.
     await startOfficeWatch(office, checkInRadius);
     setBusy(false);
+    saveArrive(); // saving also schedules the deadline reminder (see AppState)
     setDraftKind('arrive');
     replace('missionSet');
   };
@@ -212,10 +216,10 @@ function ArriveSetupLive() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 17, fontWeight: '800', color: colors.ink }} numberOfLines={1}>
-              {office ? office.label : 'Pick your office'}
+              {title || 'Pick the place'}
             </Text>
             <Text style={{ fontSize: 13, color: colors.ink2 }} numberOfLines={1}>
-              {msg || (office ? 'Tap the map or drag the pin to adjust' : 'Search above, or tap it on the map')}
+              {msg || (office ? (office.label !== title ? office.label : 'Tap the map or drag the pin to adjust') : 'Search above, or tap it on the map')}
             </Text>
           </View>
         </View>
@@ -239,7 +243,7 @@ function ArriveSetupLive() {
 }
 
 function ArriveSetupDemo() {
-  const { back, replace, checkInRadius, update, live, office, arriveBy, setDraftKind } = useApp();
+  const { back, replace, checkInRadius, update, live, office, arriveBy, setDraftKind, saveArrive } = useApp();
   const insets = useSafeAreaInsets();
   const { size, onLayout, at, k } = useMapFrame(SETUP_REGION);
   const zone = at(MAP.work.x, MAP.work.y);
@@ -283,11 +287,12 @@ function ArriveSetupDemo() {
     if (live) {
       if (!office) return setMsg('Save your office first.');
       setBusy(true);
-      if (await askNotifications()) await scheduleArriveDeadline(arriveBy.h, arriveBy.m, office.label);
+      await askNotifications();
       // In the real iPhone app this also checks you in with Earlybird closed (asks for "Always" location).
       await startOfficeWatch(office, checkInRadius);
       setBusy(false);
     }
+    if (office) saveArrive();
     setDraftKind('arrive');
     replace(live ? 'missionSet' : 'arriveActive');
   };
@@ -451,9 +456,15 @@ function ArriveActiveDemo() {
 }
 
 function ArriveActiveLive() {
-  const { back, replace, prove, checkInRadius, office, arriveBy } = useApp();
+  const { back, replace, prove, checkInRadius, office, arriveBy, arriveMissions, activeArriveId } = useApp();
+  const mission = arriveMissions.find((m) => m.id === activeArriveId) ?? null;
+  // A mission only checks you in (and earns points) on its own days.
+  const today = !mission || runsOn(mission);
   const insets = useSafeAreaInsets();
   const [fix, setFix] = useState<Fix | null>(null);
+  const [route, setRoute] = useState<{ points: { lat: number; lng: number }[]; road: boolean; min?: number } | null>(null);
+  const [start, setStart] = useState<{ lat: number; lng: number } | null>(null);
+  const routedFor = useRef('');
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -477,9 +488,16 @@ function ArriveActiveLive() {
           if (cancelled || done.current) return;
           setFix(f);
           const d = distanceM(f, office);
+          // The first good fix is where the trip starts; draw the road route from there.
+          const key = `${office.lat},${office.lng}`;
+          if (routedFor.current !== key && f.accuracy <= 100 && d > checkInRadius) {
+            routedFor.current = key;
+            setStart({ lat: f.lat, lng: f.lng });
+            fetchRoute(f, office).then((r) => !cancelled && setRoute(r));
+          }
           if (startDist.current === null) startDist.current = Math.max(d, 1);
           // Inside the zone with a good fix, twice in a row, so one GPS jump can't check you in.
-          insideCount.current = d <= checkInRadius && f.accuracy <= GOOD_ACCURACY_M ? insideCount.current + 1 : 0;
+          insideCount.current = today && d <= checkInRadius && f.accuracy <= GOOD_ACCURACY_M ? insideCount.current + 1 : 0;
           if (insideCount.current >= 2) {
             done.current = true;
             const lateMin = (Date.now() - deadlineToday(arriveBy).getTime()) / 60000;
@@ -495,7 +513,7 @@ function ArriveActiveLive() {
       cancelled = true;
       stop?.();
     };
-  }, [office, checkInRadius, arriveBy, prove, replace]);
+  }, [office, checkInRadius, arriveBy, prove, replace, today]);
 
   if (!office) {
     return (
@@ -511,9 +529,14 @@ function ArriveActiveLive() {
 
   const dist = fix ? distanceM(fix, office) : null;
   const minsLeft = (deadlineToday(arriveBy).getTime() - now) / 60000;
-  const eta = fix && dist !== null && fix.speed && fix.speed > 1 ? Math.round(dist / fix.speed / 60) : null;
+  const speedEta = fix && dist !== null && fix.speed && fix.speed > 1 ? Math.round(dist / fix.speed / 60) : null;
+  // Before you're moving, use the road route's drive time, scaled to how much of the trip is left.
+  const routeEta = route?.min && startDist.current && dist !== null ? Math.round((route.min * dist) / startDist.current) : null;
+  const eta = speedEta ?? routeEta;
+  const missed = today && minsLeft < -LATE_GRACE_MIN;
+  const next = mission ? nextRunText(mission) : null;
   const inside = dist !== null && dist <= checkInRadius;
-  const status = denied ? 'Location off' : !fix ? 'Finding you' : inside ? 'Inside the zone' : 'On the way';
+  const status = denied ? 'Location off' : !today ? 'Not today' : missed ? 'Missed today' : !fix ? 'Finding you' : inside ? 'Inside the zone' : 'On the way';
 
   return (
     <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
@@ -524,6 +547,8 @@ function ArriveActiveLive() {
         you={fix}
         padding={{ top: Math.max(insets.top, 10) + 230, bottom: Math.max(insets.bottom, 16) + 40 }}
         style={StyleSheet.absoluteFill}
+        route={route?.points}
+        start={start}
       />
       <TripCard
         top={Math.max(insets.top, 10)}
@@ -536,15 +561,23 @@ function ArriveActiveLive() {
             value: dist === null ? '–' : dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`,
             label: inside ? 'inside the zone' : 'to go',
           },
-          { value: eta !== null ? `${eta} min` : '–', label: eta !== null ? 'at this speed' : fix ? `GPS ±${Math.round(fix.accuracy)} m` : 'finding you' },
-          minsLeft >= 0
-            ? { value: `${Math.round(minsLeft)} min`, label: `until ${fmtClock(arriveBy)}`, good: eta === null || eta <= minsLeft }
-            : { value: `${Math.round(-minsLeft)} min`, label: 'late', bad: true },
+          { value: eta !== null ? `${eta} min` : '–', label: eta !== null ? (speedEta !== null ? 'at this speed' : 'by road') : fix ? `GPS ±${Math.round(fix.accuracy)} m` : 'finding you' },
+          !today
+            ? { value: 'Not today', label: next ? `Next: ${next}` : daysText(mission!.days) }
+            : missed
+              ? { value: 'Missed', label: next ? `Next: ${next}` : 'today', bad: true }
+              : minsLeft >= 0
+                ? { value: `${Math.round(minsLeft)} min`, label: `until ${fmtClock(arriveBy)}`, good: eta === null || eta <= minsLeft }
+                : { value: `${Math.round(-minsLeft)} min`, label: 'late · half points', bad: true },
         ]}
         note={
           denied
             ? 'Location is off for Earlybird. Turn it on in Settings to check in.'
-            : inside
+            : !today
+              ? `This mission runs ${daysText(mission!.days).toLowerCase()}. It checks you in on those days.`
+              : missed
+                ? `More than ${LATE_GRACE_MIN} minutes past ${fmtClock(arriveBy)}, so today is missed.${next ? ` Next one ${next}.` : ''}`
+                : inside
               ? 'Confirming your position…'
               : error
                 ? `GPS problem: ${error}`

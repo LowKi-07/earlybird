@@ -10,6 +10,7 @@ import { IconButton, Screen, Spacer } from '../components/Screen';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { MAP, MAP_FULL, Region, StreetMap } from '../components/Illustrations';
+import { LiveMap } from '../components/LiveMap';
 import { AlarmClock, EarnedCard, MissionTag, Pop, StatTile, Stats } from '../components/UI';
 import { startOfficeWatch } from '../device/geofence';
 import { askLocation, currentPlace, distanceM, findAddress, Fix, fmtDistance, watchFixes } from '../device/geo';
@@ -100,11 +101,17 @@ export function ArriveSetupScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
       <StatusBar style="dark" />
-      <View style={{ height: live ? '30%' : '44%' }} onLayout={onLayout}>
-        <StreetMap width={size.w} height={size.h} zoneRadius={zonePx(checkInRadius)} progress={0} region={SETUP_REGION} style={StyleSheet.absoluteFill} />
-        <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
-          <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
-        </View>
+      <View style={{ height: live ? '38%' : '44%' }} onLayout={onLayout}>
+        {live ? (
+          <LiveMap place={office} radius={checkInRadius} padding={{ top: Math.max(insets.top, 20) + 44, bottom: 0 }} style={StyleSheet.absoluteFill} />
+        ) : (
+          <>
+            <StreetMap width={size.w} height={size.h} zoneRadius={zonePx(checkInRadius)} progress={0} region={SETUP_REGION} style={StyleSheet.absoluteFill} />
+            <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
+              <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
+            </View>
+          </>
+        )}
         <View style={{ position: 'absolute', left: 20, top: Math.max(insets.top, 20) }}>
           <IconButton icon="back" onPress={back} label="Back" size={44} />
         </View>
@@ -253,7 +260,6 @@ function ArriveActiveDemo() {
 function ArriveActiveLive() {
   const { back, replace, prove, checkInRadius, office, arriveBy } = useApp();
   const insets = useSafeAreaInsets();
-  const { size, onLayout, at, k } = useMapFrame();
   const [fix, setFix] = useState<Fix | null>(null);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
@@ -311,20 +317,21 @@ function ArriveActiveLive() {
   }
 
   const dist = fix ? distanceM(fix, office) : null;
-  const p = dist !== null && startDist.current ? Math.max(0, Math.min(0.95, 1 - dist / startDist.current)) : 0;
   const minsLeft = (deadlineToday(arriveBy).getTime() - now) / 60000;
   const eta = fix && dist !== null && fix.speed && fix.speed > 1 ? Math.round(dist / fix.speed / 60) : null;
   const inside = dist !== null && dist <= checkInRadius;
   const status = denied ? 'Location off' : !fix ? 'Finding you' : inside ? 'Inside the zone' : 'On the way';
-  const zone = at(MAP.work.x, MAP.work.y);
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }} onLayout={onLayout}>
+    <View style={{ flex: 1, backgroundColor: '#EFEFEF' }}>
       <StatusBar style="dark" />
-      <StreetMap width={size.w} height={size.h} zoneRadius={zonePx(checkInRadius)} progress={p} style={StyleSheet.absoluteFill} />
-      <View style={[st.mapLabel, { left: zone.left - 70, top: zone.top + zonePx(checkInRadius) * k + 8 }]}>
-        <Text style={st.mapLabelText}>Check-in zone · {checkInRadius}m</Text>
-      </View>
+      <LiveMap
+        place={office}
+        radius={checkInRadius}
+        you={fix}
+        padding={{ top: Math.max(insets.top, 10) + 110, bottom: Math.max(insets.bottom, 16) + 300 }}
+        style={StyleSheet.absoluteFill}
+      />
       <TopCard title={`Reach ${office.label} by ${fmtClock(arriveBy)}`} onBack={back} top={Math.max(insets.top, 10)} />
       <BottomCard
         bottom={Math.max(insets.bottom, 16)}
@@ -346,10 +353,19 @@ function ArriveActiveLive() {
                 : 'Keep Earlybird open. You’ll be checked in automatically inside the zone.'
         }
       >
-        {denied ? <Button label="Open Settings" variant="inverse" onPress={() => Linking.openSettings()} style={{ height: 48 }} /> : null}
+        {denied ? (
+          <Button label="Open Settings" variant="inverse" onPress={() => Linking.openSettings()} style={{ height: 48 }} />
+        ) : (
+          <Button label="Directions in Google Maps" icon="directions" variant="inverse" onPress={() => openDirections(office)} style={{ height: 48 }} />
+        )}
       </BottomCard>
     </View>
   );
+}
+
+// Opens Google Maps (the app if installed, otherwise the website) with directions to the place.
+function openDirections(p: { lat: number; lng: number }) {
+  Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`).catch(() => {});
 }
 
 function TopCard({ title, onBack, top }: { title: string; onBack: () => void; top: number }) {
